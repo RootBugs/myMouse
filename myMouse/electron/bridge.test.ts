@@ -65,6 +65,57 @@ describe('Bridge', () => {
     expect(notifications).toEqual([discovered]);
   });
 
+  it('notifies on invalid JSON lines instead of silently dropping them', () => {
+    const backend = makeMockBackend();
+    backend.stdin.write = () => true;
+    const bridge = new Bridge(backend);
+    const notifications: unknown[] = [];
+    bridge.onNotification((message) => notifications.push(message));
+
+    expect(() => {
+      backend.emitLine('this is not json');
+      backend.emitLine('{"id":1,"result":'); // truncated
+    }).not.toThrow();
+
+    expect(notifications).toHaveLength(2);
+    for (const message of notifications) {
+      expect(message).toMatchObject({ notification: 'malformedIpcMessage' });
+    }
+  });
+
+  it('rejects a pending send immediately when its reply is malformed (missing result)', async () => {
+    const backend = makeMockBackend();
+    backend.stdin.write = () => true;
+    const bridge = new Bridge(backend, { timeoutMs: 10_000 });
+
+    const pending = bridge.send('status');
+    backend.emitLine(JSON.stringify({ id: 1 })); // valid JSON, no `result`
+
+    await expect(pending).rejects.toThrow(/malformed/i);
+  });
+
+  it('rejects a pending send immediately when its reply has a null result', async () => {
+    const backend = makeMockBackend();
+    backend.stdin.write = () => true;
+    const bridge = new Bridge(backend, { timeoutMs: 10_000 });
+
+    const pending = bridge.send('status');
+    backend.emitLine(JSON.stringify({ id: 1, result: null }));
+
+    await expect(pending).rejects.toThrow(/malformed/i);
+  });
+
+  it('rejects a pending send on an unparseable reply for its id instead of hanging ~30s', async () => {
+    const backend = makeMockBackend();
+    backend.stdin.write = () => true;
+    const bridge = new Bridge(backend, { timeoutMs: 10_000 });
+
+    const pending = bridge.send('status');
+    backend.emitLine('{"id":1,"result":{"ok":true'); // truncated / invalid JSON
+
+    await expect(pending).rejects.toThrow(/malformed/i);
+  });
+
   it('rejects pending sends when the backend exits', async () => {
     const backend = makeMockBackend();
     const bridge = new Bridge(backend);

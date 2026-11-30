@@ -1,54 +1,107 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import {
+  validateStatus,
+  validateDevices,
+  validatePairingUri,
+  validateActionResult,
+  validateOfferFileResult,
+  validateGetSettingsResult,
+  validateClipboardSettings,
+  validateFileTransferSettings,
+  validateTransfers,
+  validateLayout,
+  validateDiscoveredPeers,
+  validateLocalIdentity,
+  validateInputState,
+} from './ipcValidation';
+
+const CHANNEL = 'mymouse:call';
+
+// Every exposed call is wrapped: it NEVER rejects. A backend crash, timeout,
+// malformed IPC reply, or invalid result shape becomes a safe, runtime-
+// validated result the renderer can handle — emergency-stop / send / clipboard
+// calls can't fail silently with an unhandled rejection, and no NaN or
+// malformed shape reaches rendering.
+async function invokeSafe<T>(
+  method: string,
+  params: unknown,
+  validate: (value: unknown) => T,
+  fallback: T,
+): Promise<T> {
+  try {
+    const raw = params === undefined
+      ? await ipcRenderer.invoke(CHANNEL, method)
+      : await ipcRenderer.invoke(CHANNEL, method, params);
+    return validate(raw);
+  } catch {
+    return fallback;
+  }
+}
 
 contextBridge.exposeInMainWorld('mymouse', {
-  status: () => ipcRenderer.invoke('mymouse:call', 'status'),
-  devices: () => ipcRenderer.invoke('mymouse:call', 'devices'),
+  status: () => invokeSafe('status', undefined, validateStatus, { ok: false, connected: false }),
+  devices: () => invokeSafe('devices', undefined, validateDevices, []),
   pairingUri: (peerId: string, fingerprint: string) =>
-    ipcRenderer.invoke('mymouse:call', 'pairingUri', { peerId, fingerprint }),
+    invokeSafe('pairingUri', { peerId, fingerprint }, validatePairingUri, ''),
   approvePairing: (code: string, peerId: string, fingerprint: string, verified: boolean) =>
-    ipcRenderer.invoke('mymouse:call', 'approvePairing', { code, peerId, fingerprint, verified }),
-  setLayout: (layout: unknown) => ipcRenderer.invoke('mymouse:call', 'setLayout', { layout }),
-  getLayout: () => ipcRenderer.invoke('mymouse:call', 'getLayout'),
+    invokeSafe(
+      'approvePairing',
+      { code, peerId, fingerprint, verified },
+      validateActionResult,
+      { ok: false },
+    ),
+  setLayout: (layout: unknown) => invokeSafe('setLayout', { layout }, validateActionResult, { ok: false }),
+  getLayout: () =>
+    invokeSafe(
+      'getLayout',
+      undefined,
+      validateLayout,
+      { ok: false, layout: { nodes: [], edges: [] } },
+    ),
 
-  getSettings: () => ipcRenderer.invoke('mymouse:call', 'getSettings'),
+  getSettings: () => invokeSafe('getSettings', undefined, validateGetSettingsResult, { ok: false }),
   setClipboardSettings: (settings: { enabled?: boolean; mode?: 'global' | 'cursor_scoped' }) =>
-    ipcRenderer.invoke('mymouse:call', 'setClipboardSettings', settings),
+    invokeSafe('setClipboardSettings', settings, validateClipboardSettings, { ok: false }),
   setFileTransferSettings: (settings: { autoAccept?: boolean; saveDir?: string; maxTransferBytes?: number }) =>
-    ipcRenderer.invoke('mymouse:call', 'setFileTransferSettings', settings),
+    invokeSafe('setFileTransferSettings', settings, validateFileTransferSettings, { ok: false }),
 
-  listTransfers: () => ipcRenderer.invoke('mymouse:call', 'listTransfers'),
-  acceptTransfer: (transferId: string) => ipcRenderer.invoke('mymouse:call', 'acceptTransfer', { transferId }),
+  listTransfers: () =>
+    invokeSafe('listTransfers', undefined, validateTransfers, { ok: false, transfers: [] }),
+  acceptTransfer: (transferId: string) =>
+    invokeSafe('acceptTransfer', { transferId }, validateActionResult, { ok: false }),
   rejectTransfer: (transferId: string, reason?: string) =>
-    ipcRenderer.invoke('mymouse:call', 'rejectTransfer', { transferId, reason }),
+    invokeSafe('rejectTransfer', { transferId, reason }, validateActionResult, { ok: false }),
   offerFile: (path: string, peerDeviceId?: string) =>
-    ipcRenderer.invoke('mymouse:call', 'offerFile', { path, peerDeviceId }),
-  sendClipboard: (text: string) =>
-    ipcRenderer.invoke('mymouse:call', 'sendClipboard', { text }),
+    invokeSafe('offerFile', { path, peerDeviceId }, validateOfferFileResult, { ok: false }),
+  sendClipboard: (text: string) => invokeSafe('sendClipboard', { text }, validateActionResult, { ok: false }),
   connectPeer: (address: string, peerDeviceId: string, fingerprint: string) =>
-    ipcRenderer.invoke('mymouse:call', 'connectPeer', { address, peerDeviceId, fingerprint }),
-  discoveredPeers: () => ipcRenderer.invoke('mymouse:call', 'discoveredPeers'),
+    invokeSafe('connectPeer', { address, peerDeviceId, fingerprint }, validateActionResult, { ok: false }),
+  discoveredPeers: () =>
+    invokeSafe('discoveredPeers', undefined, validateDiscoveredPeers, { ok: false, peers: [] }),
   pairDiscovered: (peerId: string, fingerprint: string, verified: boolean) =>
-    ipcRenderer.invoke('mymouse:call', 'pairDiscovered', { peerId, fingerprint, verified }),
-  localIdentity: () => ipcRenderer.invoke('mymouse:call', 'localIdentity'),
+    invokeSafe('pairDiscovered', { peerId, fingerprint, verified }, validateActionResult, { ok: false }),
+  localIdentity: () => invokeSafe('localIdentity', undefined, validateLocalIdentity, { ok: false }),
 
-  stopInput: () => ipcRenderer.invoke('mymouse:call', 'stopInput'),
-  emergencyStop: () => ipcRenderer.invoke('mymouse:call', 'emergencyStop'),
-  resumeInput: () => ipcRenderer.invoke('mymouse:call', 'resumeInput'),
-  revokeDevice: (peerId: string) => ipcRenderer.invoke('mymouse:call', 'revokeDevice', { peerId }),
-  revokePairing: (peerId: string) => ipcRenderer.invoke('mymouse:call', 'revokePairing', { peerId }),
+  stopInput: () => invokeSafe('stopInput', undefined, (v) => validateInputState(v, true), { ok: false, enabled: true }),
+  emergencyStop: () =>
+    invokeSafe('emergencyStop', undefined, (v) => validateInputState(v, true), { ok: false, enabled: true }),
+  resumeInput: () =>
+    invokeSafe('resumeInput', undefined, (v) => validateInputState(v, false), { ok: false, enabled: false }),
+  revokeDevice: (peerId: string) => invokeSafe('revokeDevice', { peerId }, validateActionResult, { ok: false }),
+  revokePairing: (peerId: string) => invokeSafe('revokePairing', { peerId }, validateActionResult, { ok: false }),
   setDeviceCapabilities: (
     peerId: string,
     input: boolean,
     clipboard: boolean,
     files: boolean,
     screen: boolean,
-  ) => ipcRenderer.invoke('mymouse:call', 'setDeviceCapabilities', {
-    peerId,
-    input,
-    clipboard,
-    files,
-    screen,
-  }),
+  ) =>
+    invokeSafe(
+      'setDeviceCapabilities',
+      { peerId, input, clipboard, files, screen },
+      validateActionResult,
+      { ok: false },
+    ),
 
   onNotification: (cb: (message: unknown) => void) => {
     const listener = (_event: unknown, message: unknown) => cb(message);

@@ -106,59 +106,91 @@ export class Bridge {
     this.buffer = lines.pop() ?? '';
     for (const line of lines) {
       if (!line.trim()) continue;
-      let message: unknown;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        continue;
-      }
-
-      if (!this.isObject(message)) {
-        this.notifyMalformed(line);
-        continue;
-      }
-
-      // Notifications are not RPC replies. `discoveredPeer` legitimately uses
-      // `id` for a string device ID, so classify by `notification` first.
-      if (typeof message.notification === 'string') {
-        this.notify(message);
-        continue;
-      }
-
-      const id = message.id;
-      if (!('id' in message) || !Number.isInteger(id)) {
-        if ('id' in message) {
-          this.notifyMalformed(line);
-        } else {
-          this.notify(message);
-        }
-        continue;
-      }
-
-      const result = message.result;
-      // Backend successes are heterogeneous: status objects, device arrays,
-      // and scalar pairing URIs. Only a missing or null result is malformed;
-      // error replies remain object-shaped with `ok: false`.
-      if (!('result' in message) || result === null) {
-        this.notifyMalformed(line);
-        continue;
-      }
-
-      const pending = this.pending.get(id as number);
-      if (!pending) {
-        this.notifyMalformed(line);
-        continue;
-      }
-      this.pending.delete(id as number);
-      this.clearTimer(pending);
-
-      const resultObject = this.isObject(result) ? result : null;
-      if (message.ok === false || resultObject?.ok === false) {
-        const detail = resultObject?.error ?? message.error ?? 'IPC request failed';
-        pending.reject(new Error(String(detail)));
-      } else {
-        pending.resolve(result);
-      }
+      this.handleLine(line);
     }
+  }
+
+  private handleLine(line: string): void {
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      // Not silently dropped: report it, and reject any pending request this
+      // unparseable line appears to answer instead of hanging until timeout.
+      this.notifyMalformed(line);
+      this.rejectPendingFromRawLine(line);
+      return;
+    }
+
+    if (!this.isObject(message)) {
+      this.notifyMalformed(line);
+      return;
+    }
+
+    // Notifications are not RPC replies. `discoveredPeer` legitimately uses
+    // `id` for a string device ID, so classify by `notification` first.
+    if (typeof message.notification === 'string') {
+      this.notify(message);
+      return;
+    }
+
+    const id = message.id;
+    if (!('id' in message) || !Number.isInteger(id)) {
+      if ('id' in message) {
+        this.notifyMalformed(line);
+      } else {
+        this.notify(message);
+      }
+      return;
+    }
+
+    const numericId = id as number;
+    const result = message.result;
+    // Backend successes are heterogeneous: status objects, device arrays,
+    // and scalar pairing URIs. Only a missing or null result is malformed;
+    // error replies remain object-shaped with `ok: false`.
+    if (!('result' in message) || result === null) {
+      // A malformed reply for a known pending id must reject it now rather
+      // than leave the caller hanging until the IPC timeout.
+      this.rejectPending(numericId, new Error(`malformed IPC reply for request id ${numericId}`));
+      this.notifyMalformed(line);
+      return;
+    }
+
+    const pending = this.pending.get(numericId);
+    if (!pending) {
+      this.notifyMalformed(line);
+      return;
+    }
+    this.pending.delete(numericId);
+    this.clearTimer(pending);
+
+    const resultObject = this.isObject(result) ? result : null;
+    if (message.ok === false || resultObject?.ok === false) {
+      const detail = resultObject?.error ?? message.error ?? 'IPC request failed';
+      pending.reject(new Error(String(detail)));
+    } else {
+      pending.resolve(result);
+    }
+  }
+
+  private rejectPending(id: number, error: Error): boolean {
+    const pending = this.pending.get(id);
+    if (!pending) return false;
+    this.pending.delete(id);
+    this.clearTimer(pending);
+    pending.reject(error);
+    return true;
+  }
+
+  private rejectPendingFromRawLine(line: string): void {
+    // A truncated/unparseable reply still carries its id in raw form. Only
+    // salvage it for reply-shaped lines, never for notification fragments.
+    if (/"notification"\s*:\s*"/.test(line)) return;
+    const match = /"id"\s*:\s*(-?\d+)/.exec(line);
+    if (!match) return;
+    const id = Number(match[1]);
+    if (!Number.isInteger(id)) return;
+    this.rejectPending(id, new Error(`malformed IPC reply for request id ${id}`));
   }
 }

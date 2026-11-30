@@ -62,4 +62,39 @@ describe('Electron main backend lifecycle', () => {
       error: expect.stringContaining('ENOENT'),
     });
   });
+
+  it('respawns the backend after it exits, without double-registering mymouse:call', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.resetModules();
+      mocks.spawn.mockClear();
+      mocks.ipcHandlers.clear();
+      mocks.childHandlers.clear();
+      mocks.notifications.length = 0;
+
+      await import('./main');
+      await Promise.resolve();
+
+      expect(mocks.spawn).toHaveBeenCalledTimes(1);
+      expect(mocks.ipcHandlers.has('mymouse:call')).toBe(true);
+      const registrations = mocks.ipcHandlers.size;
+
+      // backend process crashes
+      mocks.childHandlers.get('exit')?.(1, null);
+      expect(mocks.notifications.some((m) => (m as { notification?: string }).notification === 'backendExit')).toBe(true);
+
+      // mymouse:call rejects while the backend is gone (not hang)
+      const handler = mocks.ipcHandlers.get('mymouse:call');
+      await expect(handler?.({}, 'status', undefined)).rejects.toThrow(/backend exited/i);
+
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(mocks.spawn).toHaveBeenCalledTimes(2); // respawned
+      expect(mocks.ipcHandlers.size).toBe(registrations); // no double registration
+      // backend is usable again after respawn
+      mocks.childHandlers.get('spawn')?.();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
