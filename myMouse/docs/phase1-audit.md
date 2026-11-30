@@ -252,6 +252,16 @@ chain, deferred minors, blocked platform work and release caveats are in
   cap; pairing code bound to an approved session's authenticated peer and
   certificate fingerprint; watchdog release ownership; topology-derived local
   monitor index; `GlobalSize`-bounded UTF-16 scan; test-mode config resolver.
+- Post-review fixes on top of `460a2eb` (integrated tree `34c2e1f`): network sends
+  are ack-bounded and queue-bounded, frames from a closed connection are dropped
+  before dispatch, and a duplicate `FileTransferAccept` no longer fails a live
+  transfer; `file_transfer.rs` cleans `.part` files on every error path, rejects
+  duplicate accepts and no longer leaks incoming slots; Electron respawns a dead
+  backend and validates IPC results at runtime; the React UI never keeps a stale
+  Connected state and survives malformed IPC payloads. The combined tree was
+  verified with `cargo test --manifest-path myMouse/backend/Cargo.toml`
+  (123 unit + 3 integration passed), `npm run build` (exit 0) and
+  `npm run test:ci` (11 files / 107 tests passed).
 - Final whole-branch review hardening, each with a watched RED test: scalar and
   object IPC results are accepted while errors stay object-shaped; discovery
   notifications are classified before reply-ID validation; only handoff frames
