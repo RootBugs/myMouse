@@ -16,8 +16,10 @@ import kotlinx.coroutines.launch
 /**
  * Remote video decoding is NOT implemented in this build (no decoder/renderer
  * dependency is present). What is real here: touch gestures on this view are
- * encoded with the documented MINP/1 payload and sent as v2 InputEvent frames
- * over the currently paired pinned TLS session. No local input is silently
+ * encoded as backend-exact bincode `CapturedEvent` payloads (see
+ * InputEventCodec) and sent as v2 InputEvent frames, `target` = the paired
+ * peer's local device id, over the currently paired pinned TLS session, only
+ * when that peer is trusted for input+screen. No local input is silently
  * discarded while claiming a connection exists.
  */
 class RemoteScreenActivity : AppCompatActivity() {
@@ -68,6 +70,26 @@ class RemoteScreenActivity : AppCompatActivity() {
 
     private suspend fun sendInput(session: BridgeSession, payload: ByteArray) {
         try {
+            // H1: re-check per-device capabilities + live toggles at send time.
+            val app = application as MyMouseApp
+            val device = app.trustStore.get(session.peerId)
+            val allowed = session.isConnected &&
+                device != null && device.fingerprint == session.fingerprint &&
+                com.mymouse.android.service.InputRouter.isCapabilityAllowed(
+                    session.peerId, session.fingerprint,
+                    com.mymouse.android.service.InputRouter.Capability.SCREEN
+                ) &&
+                com.mymouse.android.service.InputRouter.isCapabilityAllowed(
+                    session.peerId, session.fingerprint,
+                    com.mymouse.android.service.InputRouter.Capability.INPUT
+                )
+            if (!allowed) {
+                binding.remotePlaceholder.text =
+                    "Touch input blocked: peer not trusted for input+screen with this fingerprint."
+                return
+            }
+            // C3: target must equal the peer's local device id; payload is
+            // backend-exact bincode CapturedEvent.
             session.send(WireMessage.InputEvent(target = session.peerId, payload = payload))
         } catch (e: Exception) {
             binding.remotePlaceholder.text =

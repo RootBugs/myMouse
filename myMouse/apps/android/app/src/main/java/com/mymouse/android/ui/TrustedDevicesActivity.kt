@@ -7,7 +7,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.mymouse.android.MyMouseApp
+import com.mymouse.android.bridge.SessionRegistry
 import com.mymouse.android.databinding.ActivityTrustedDevicesBinding
+import com.mymouse.android.service.InputRouter
 
 class TrustedDevicesActivity : AppCompatActivity() {
     private lateinit var binding: ActivityTrustedDevicesBinding
@@ -37,11 +39,24 @@ class TrustedDevicesActivity : AppCompatActivity() {
                 holder.textView.text =
                     "${d.name}\nID: ${d.deviceId}\nCaps: input=${d.capabilities.input}, clipboard=${d.capabilities.clipboard}, files=${d.capabilities.files}, screen=${d.capabilities.screen}\nFingerprint: ${d.fingerprint ?: "(none — cannot connect)"}\nTap to revoke"
                 holder.textView.setOnClickListener {
-                    (application as MyMouseApp).trustStore.revoke(d.deviceId)
-                    refresh()
+                    revokeDevice(d.deviceId)
                 }
             }
         }
+    }
+
+    /**
+     * C4: revoking trust must not leave a live session or cached authorization.
+     * Remove the trust entry, close the pinned session, revoke cached
+     * InputRouter authorization for this peer, and cancel any pending gesture.
+     */
+    private fun revokeDevice(deviceId: String) {
+        (application as MyMouseApp).trustStore.revoke(deviceId)
+        // Close session + clear SessionRegistry.current + revoke cached auth + cancel gesture.
+        SessionRegistry.revoke(deviceId)
+        InputRouter.revoke(deviceId)
+        InputRouter.boundService?.cancelPendingGesture()
+        refresh()
     }
 
     class VH(val textView: TextView) : RecyclerView.ViewHolder(textView)

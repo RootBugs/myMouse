@@ -24,7 +24,7 @@ FFI-shaped primitives shared with the Android app. The crate reuses
 & "$env:USERPROFILE\.cargo\bin\cargo.exe" test --manifest-path myMouse/shared/android-bridge/Cargo.toml
 ```
 
-25 tests pass on the host toolchain (protocol/framing/fingerprint + backend-aligned `PairingSession` C1/C2 regression tests).
+31 tests pass on the host toolchain (protocol/framing/fingerprint, backend-aligned `PairingSession` C1/C2, and byte-exact `CapturedEvent` C3 regression tests).
 Host tests do **not** prove Android runtime behaviour, TLS handshake with a real
 Windows host, or accessibility injection.
 
@@ -53,8 +53,14 @@ Windows host, or accessibility injection.
   `transport::is_valid_id` rejects malformed device ids.
 - No self-grant (C2): `PairingSession` never grants trust; trust/pinning is
   granted on the host by `approvePairing`, separate from this in-memory state.
-- InputEvent bytes are defined by `InputEventCodec.kt` (MINP/1, 20 bytes). This
-  crate deliberately treats them as opaque, exactly like `mymouse-protocol`.
+- `Message::InputEvent.payload` carries **backend-exact `CapturedEvent`** bytes
+  (C3): bincode 1.3 fixint LE `CapturedEvent` from `backend/src/input.rs`
+  (`Key`/`MouseMove`/`MouseButton`/`MouseWheel`; inbound `Hotkey` rejected).
+  `InputEventCodec.kt` mirrors this; `encode_captured_event` is the Rust
+  reference. Golden vectors in `src/protocol.rs` pin exact bytes. Backend only
+  injects when `Message::InputEvent.target == local_device_id` (`can_inject`)
+  and `caps.input`. `Message::InputEvent`'s own framing inside `mymouse-protocol`
+  is unchanged.
 
 ## UniFFI / Android NDK (not run in this environment)
 

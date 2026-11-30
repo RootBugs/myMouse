@@ -64,7 +64,13 @@ class FileTransferActivity : AppCompatActivity() {
             return null
         }
         val device = (application as MyMouseApp).trustStore.get(session.peerId)
-        if (device == null || device.fingerprint != session.fingerprint || !device.capabilities.files) {
+        // H1: enforce per-device `files` capability AND the live global toggle,
+        // re-checked against the trusted pin on every call.
+        if (device == null || device.fingerprint != session.fingerprint ||
+            !com.mymouse.android.service.InputRouter.isCapabilityAllowed(
+                session.peerId, session.fingerprint, com.mymouse.android.service.InputRouter.Capability.FILES
+            )
+        ) {
             binding.fileStatus.text =
                 "Connected host is not trusted for file transfer with this fingerprint. Nothing sent."
             return null
