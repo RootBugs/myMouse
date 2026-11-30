@@ -90,7 +90,9 @@ unit-tested and wired**; both **not physically tested**.
   [benchmarks.md](benchmarks.md). It is a **two-process loopback harness** on
   one Windows host: not field latency, not a physical two-PC session, and not a
   comparison with any upstream product.
-- Final measured values on this host (post-remediation harness re-run): input
+- Final measured values on this host (pre-review harness sample taken before
+  the final review fixes R1–R8; not re-run afterwards because
+  `npm run benchmark` overwrites `docs/benchmarks.md`): input
   delivery 30.67 ms, clipboard 5.342 Mbit/s, file 4.21 Mbit/s, cold pinned-TLS
   connect 339.48 ms, idle CPU 0/0% on the two processes, idle RAM
   12.13/11.9 MiB. Reconnect after peer loss is deliberately `null`/unmeasured
@@ -151,6 +153,11 @@ adversary test was run.**
 
 Commands were run from `myMouse/` unless noted.
 
+`npm run test:ci` (`vitest run`) is one-shot, but it requires a pre-existing
+`dist/`: run `npm run build` first. `src/build-assets.test.ts` reads
+`dist/index.html`, so on a clean checkout `npm run test:ci` alone exits 1 with
+`ENOENT` on `dist/index.html`.
+
 | Command | Result |
 | --- | --- |
 | `cargo test --manifest-path backend/Cargo.toml` | exit 0; `115 passed; 0 failed` unit tests; `1 passed; 0 failed` in each of three integration binaries (`clipboard_file_two_instance`, `test_mode_config`, `two_instance`) |
@@ -158,7 +165,7 @@ Commands were run from `myMouse/` unless noted.
 | `npm run test:ci` | exit 0; `6 files / 26 tests passed` |
 | `npm run build` | exit 0; Vite production build and Electron TypeScript build succeeded |
 | `npm run smoke` | exit 0; `OK: pc-a forwarded one crossing to pc-b over pinned TLS; pc-b received one InputEvent.` |
-| `npm run benchmark` | exit 0; wrote the final two-process loopback sample to `docs/benchmarks.md`; reconnect remains `null`/unmeasured |
+| `npm run benchmark` | exit 0; wrote the pre-review two-process loopback sample to `docs/benchmarks.md`; reconnect remains `null`/unmeasured |
 | `git diff --check` (repo root) | exit 0; only pre-existing LF→CRLF normalization warnings |
 | Back-to-back `npm run smoke` (earlier phase) | both runs exit 0 after making smoke log paths per-run unique |
 | `npm run dist` (earlier phase) | exit 0; unsigned NSIS installer and `win-unpacked` output built |
@@ -236,8 +243,9 @@ chain, deferred minors, blocked platform work and release caveats are in
   so a concurrent disconnect cannot kill the forwarding task; inbound streams
   re-check trust at attach time so a revoke cannot be bypassed by a handshake
   that finishes late. Each fix has a red→green regression test.
-- Final hardening: Electron IPC exit/timeout/malformed-reply rejection; strict
-  `result` object validation; file control messages gated by `files` capability
+- Final hardening: Electron IPC exit/timeout/malformed-reply rejection; accepts
+  any present non-null `result` (scalar or object) while keeping `ok: false`
+  errors object-shaped; file control messages gated by `files` capability
   and transfer ownership; per-peer disconnect cleanup and duplicate-chunk
   idempotence; connection-generation-bound `Hello` and active-peer-only default
   routing; protocol full-body consumption, signed-range parity and 1 MiB frame

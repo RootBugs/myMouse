@@ -41,7 +41,7 @@ deterministic input-release and IPC seams.
 | `e72156a` | `fix: align protocol validation and bind clipboard identity` |
 | `4f08b60` | `fix: bind pairing approval to the authenticated peer` |
 | `64d3c7b` | `fix: correct liveness state and platform buffer bounds` |
-| Final commit | Harness config isolation, status docs, this audit, and all final-review fixes R1–R8. Pushed SHA is verified with `git rev-parse HEAD origin/master` after the push. |
+| `460a2eb` | `fix: isolate test config and harden final-review paths` — harness config isolation, status docs, this audit, and all final-review fixes R1–R8. Pushed SHA is verified with `git rev-parse HEAD origin/master` after the push. |
 
 The final pushed SHA is verified with `git rev-parse HEAD origin/master` after
 the push, not before.
@@ -92,7 +92,7 @@ below is an evidence label, not a promise of physical behavior.
 ## Watched RED evidence
 
 Every production fix was preceded by a failing test. The exact observations are
-kept in the execution ledger
+kept in the execution ledger at the repository root,
 `.superpowers/sdd/2026-11-27-production-grade-remediation/progress.md`; the
 salient failures are repeated here so the report stands alone.
 
@@ -118,8 +118,11 @@ salient failures are repeated here so the report stands alone.
 Plan-command qualifications are part of the evidence: Tasks 2–7 needed fully
 qualified Rust test names because the plan's unqualified `--exact` filters ran
 0 tests. Task 8's integration test name is unqualified, so the plan command
-worked exactly as written. `cargo test` defaults to watch mode for `npm test`,
-so `npm run test:ci` is the one-shot frontend command used everywhere.
+worked exactly as written. `cargo test` runs the suite once and has no
+watch mode; only `npm test` (vitest) defaults to watch mode in an interactive
+terminal. `npm run test:ci` (`vitest run`) is the one-shot frontend command
+used everywhere, and it requires a pre-existing `dist/` — run `npm run build`
+first, because `src/build-assets.test.ts` reads `dist/index.html`.
 
 ## Final verification matrix
 

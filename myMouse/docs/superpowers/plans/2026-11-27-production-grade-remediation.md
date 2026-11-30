@@ -80,7 +80,7 @@ Attach `error`, `exit`, and `close` listeners to the spawned backend; wire exit 
 
 - [ ] **Step 6: Run focused green tests and full verification**
 
-Run: `npx vitest run electron/bridge.test.ts electron/main.test.ts`, `npm run test:ci`, `npm run build`.
+Run: `npx vitest run electron/bridge.test.ts electron/main.test.ts`, `npm run build`, `npm run test:ci`.
 Expected: all tests pass; build exits 0.
 
 - [ ] **Step 7: Commit**
@@ -312,7 +312,7 @@ Expected: all pass.
 ### Task 8: Harness hygiene, status docs, and final verification
 
 **Files:**
-- Modify: `backend/src/test_mode.rs`, `docs/phase1-audit.md`, `docs/benchmarks.md`, `.superpowers/sdd/2026-11-27-production-grade-verification/progress.md`
+- Modify: `backend/src/test_mode.rs`, `docs/phase1-audit.md`, `docs/benchmarks.md`, `.superpowers/sdd/2026-11-27-production-grade-remediation/progress.md`
 - Create: `docs/superpowers/audits/2026-11-27-production-grade-remediation.md`
 
 **Interfaces:**
@@ -334,8 +334,8 @@ Use the explicit test-config override; update status docs with exact evidence la
 
 - [ ] **Step 4: Run final verification suite**
 
-Run: `cargo test --manifest-path backend/Cargo.toml`; `cargo test --manifest-path shared/protocol/Cargo.toml`; `npm run test:ci`; `npm run build`; `npm run smoke`; `npm run benchmark`; `git diff --check`; `git status --short --branch`.
-Expected: all pass; benchmark values labelled one-host loopback; reconnect remains `null`.
+Run: `cargo test --manifest-path backend/Cargo.toml`; `cargo test --manifest-path shared/protocol/Cargo.toml`; `npm run build`; `npm run test:ci`; `npm run smoke`; `npm run benchmark`; `git diff --check`; `git status --short --branch`.
+Expected: all pass; `npm run test:ci` (`vitest run`) requires a pre-existing `dist/` built by `npm run build` (`src/build-assets.test.ts` reads `dist/index.html`); benchmark values labelled one-host pre-review loopback; reconnect remains `null`.
 
 - [ ] **Step 5: Fresh review and push**
 
