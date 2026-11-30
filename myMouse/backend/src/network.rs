@@ -26,6 +26,15 @@ const MAX_INPUT_EVENTS_PER_SECOND: usize = 250;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 const INPUT_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Maximum time an acked send waits for the runtime/writer to resolve it
+/// before failing. Without this, `sendClipboard`/`offerFile`/pairing can hang
+/// forever when no runtime or writer ever resolves the ack.
+pub const SEND_ACK_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bound on the per-connection outgoing frame queue. A slow or stopped peer
+/// can no longer grow memory without limit; producers get an explicit error
+/// (or apply backpressure) once the queue is full.
+pub const OUTGOING_QUEUE_CAPACITY: usize = 1024;
+
 /// True only when `now` is later than `last` by strictly more than `timeout`.
 /// Reversed clocks never make a connection look stale.
 pub fn liveness_expires(last: Instant, now: Instant, timeout: Duration) -> bool {
@@ -33,6 +42,14 @@ pub fn liveness_expires(last: Instant, now: Instant, timeout: Duration) -> bool 
         Some(elapsed) => elapsed > timeout,
         None => false,
     }
+}
+
+/// A duplicate `FileTransferAccept` is rejected by the transfer manager with
+/// this exact error. It must be ignored at the dispatch site: treating it as a
+/// transfer failure would kill a healthy in-progress transfer.
+fn is_duplicate_accept_error(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
+        && error.to_string() == "transfer is not offered"
 }
 
 /// Capability flags are enforced for every inbound message class, not just
@@ -163,7 +180,7 @@ struct InboundFrame {
 }
 
 struct Connection {
-    tx: mpsc::UnboundedSender<OutgoingFrame>,
+    tx: mpsc::Sender<OutgoingFrame>,
     tasks: Vec<JoinHandle<()>>,
     generation: u64,
     peer_device_id: String,
@@ -272,14 +289,14 @@ impl PeerRuntimeHandle {
 
     /// Queue a message for the connected peer. The ack resolves after the
     /// framed write completes, so callers keep the same error semantics as a
-    /// direct `PeerStream::send`.
+    /// direct `PeerStream::send`. The ack is bounded by [`SEND_ACK_TIMEOUT`].
     pub async fn send(&self, message: Message) -> Result<(), String> {
         self.send_to(message, None).await
     }
 
     /// Queue a message for one named peer. Topology handoff uses this so the
     /// frame stamped with the handoff target can never be delivered to a
-    /// different accepted connection.
+    /// different accepted connection. The ack is bounded by [`SEND_ACK_TIMEOUT`].
     pub async fn send_to(&self, message: Message, target: Option<String>) -> Result<(), String> {
         let (ack_tx, ack_rx) = oneshot::channel();
         self.commands
@@ -289,14 +306,17 @@ impl PeerRuntimeHandle {
                 ack: ack_tx,
             })
             .map_err(|_| "network runtime stopped".to_string())?;
-        ack_rx
-            .await
-            .map_err(|_| "network runtime stopped".to_string())?
+        match tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("network runtime stopped".to_string()),
+            Err(_) => Err("send timed out".to_string()),
+        }
     }
 
     /// Queue a setup frame for one exact connection instance. Unlike a
     /// device-ID target, the ticket also carries the connection generation, so
     /// a replaced peer cannot receive a frame intended for its predecessor.
+    /// The ack is bounded by [`SEND_ACK_TIMEOUT`].
     pub async fn send_to_connection(
         &self,
         message: Message,
@@ -310,9 +330,11 @@ impl PeerRuntimeHandle {
                 ack: ack_tx,
             })
             .map_err(|_| "network runtime stopped".to_string())?;
-        ack_rx
-            .await
-            .map_err(|_| "network runtime stopped".to_string())?
+        match tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("network runtime stopped".to_string()),
+            Err(_) => Err("send timed out".to_string()),
+        }
     }
 
     /// Drop every connection owned by a peer and clear the active handoff
@@ -327,7 +349,8 @@ impl PeerRuntimeHandle {
             })
             .is_ok()
         {
-            let _ = ack_rx.await;
+            // Bounded: a wedged runtime must not hang disconnect forever.
+            let _ = tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx).await;
         }
     }
 
@@ -336,7 +359,10 @@ impl PeerRuntimeHandle {
         if self.commands.send(RuntimeCommand::Status { ack: ack_tx }).is_err() {
             return false;
         }
-        ack_rx.await.unwrap_or(false)
+        match tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx).await {
+            Ok(Ok(connected)) => connected,
+            _ => false,
+        }
     }
 
     pub async fn attach_outbound(
@@ -362,9 +388,11 @@ impl PeerRuntimeHandle {
                 ack: ack_tx,
             })
             .map_err(|_| "network runtime stopped".to_string())?;
-        ack_rx
-            .await
-            .map_err(|_| "network runtime stopped".to_string())
+        match tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx).await {
+            Ok(Ok(ticket)) => Ok(ticket),
+            Ok(Err(_)) => Err("network runtime stopped".to_string()),
+            Err(_) => Err("attach timed out".to_string()),
+        }
     }
 
     pub async fn attach_inbound(
@@ -380,9 +408,11 @@ impl PeerRuntimeHandle {
                 ack: ack_tx,
             })
             .map_err(|_| "network runtime stopped".to_string())?;
-        ack_rx
-            .await
-            .map_err(|_| "network runtime stopped".to_string())?
+        match tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("network runtime stopped".to_string()),
+            Err(_) => Err("attach timed out".to_string()),
+        }
     }
 
     /// Connect with an explicit certificate fingerprint. The transport's
@@ -399,13 +429,23 @@ impl PeerRuntimeHandle {
             .unwrap()
             .as_ref()
             .map(|id| (id.cert_der.clone(), id.key_der.clone()));
-        let stream = Client::connect_with_identity(address, &[fingerprint], identity)
-            .await
-            .map_err(|error| error.to_string())?;
+        // A hung TCP/TLS handshake must not block pairing forever.
+        let stream = tokio::time::timeout(
+            SEND_ACK_TIMEOUT,
+            Client::connect_with_identity(address, &[fingerprint], identity),
+        )
+        .await
+        .map_err(|_| "connection timed out".to_string())?
+        .map_err(|error| error.to_string())?;
         self.attach_outbound_ticket(stream, peer_device_id).await
     }
 
     pub fn shutdown(&self) {
+        // Reset synchronous mirrors immediately so `connected_now` /
+        // `active_peer_id` are never observed stale, then ask the runtime to
+        // abort tasks, drop connections and clean up transfers.
+        self.peer_connected.store(false, Ordering::SeqCst);
+        *self.active_peer_id.lock().unwrap() = None;
         let _ = self.commands.send(RuntimeCommand::Shutdown);
     }
 }
@@ -547,7 +587,9 @@ impl PeerRuntime {
                 }
             }
         }
-        self.connections.clear();
+        // Single shutdown path: reset mirrors, abort tasks, drop connections,
+        // terminalize in-flight transfers.
+        self.shutdown_cleanup();
     }
 
     /// Send one v2 `Status` heartbeat to the single active peer, if any.
@@ -560,7 +602,7 @@ impl PeerRuntime {
             return;
         };
         if let Some(connection) = self.connections.get(&key) {
-            let _ = connection.tx.send(OutgoingFrame {
+            let _ = connection.tx.try_send(OutgoingFrame {
                 message: Message::Status {
                     connected: true,
                     devices: vec![self.local_device_id.clone()],
@@ -637,9 +679,19 @@ impl PeerRuntime {
                     } else {
                         Some(ack)
                     };
-                    if let Err(error) = connection.tx.send(OutgoingFrame { message, ack }) {
-                        if let Some(ack) = error.0.ack {
-                            let _ = ack.send(Err("peer writer stopped".into()));
+                    if let Err(error) = connection.tx.try_send(OutgoingFrame { message, ack }) {
+                        // Reply on the carried ack so callers never hang or
+                        // believe a frame was queued when it was not.
+                        let (reason, frame) = match error {
+                            mpsc::error::TrySendError::Full(frame) => {
+                                ("outgoing queue full", frame)
+                            }
+                            mpsc::error::TrySendError::Closed(frame) => {
+                                ("peer writer stopped", frame)
+                            }
+                        };
+                        if let Some(ack) = frame.ack {
+                            let _ = ack.send(Err(reason.into()));
                         }
                     }
                 } else {
@@ -724,10 +776,23 @@ impl PeerRuntime {
                     return;
                 };
                 if let Some(connection) = self.connections.get(&key) {
-                    let _ = connection.tx.send(OutgoingFrame {
-                        message,
-                        ack: Some(ack),
-                    });
+                    if let Err(error) =
+                        connection.tx.try_send(OutgoingFrame { message, ack: Some(ack) })
+                    {
+                        // The ack rides inside the frame; surface failure
+                        // instead of silently dropping it.
+                        let (reason, frame) = match error {
+                            mpsc::error::TrySendError::Full(frame) => {
+                                ("outgoing queue full", frame)
+                            }
+                            mpsc::error::TrySendError::Closed(frame) => {
+                                ("peer writer stopped", frame)
+                            }
+                        };
+                        if let Some(ack) = frame.ack {
+                            let _ = ack.send(Err(reason.into()));
+                        }
+                    }
                 } else {
                     let _ = ack.send(Err("connection is no longer active".into()));
                 }
@@ -826,6 +891,12 @@ impl PeerRuntime {
                     }
                     self.refresh_active_peer();
                 }
+                // ConnectionClosed travels on a different channel than inbound
+                // frames. Discard any inbound frames already queued from this
+                // exact connection so input/clipboard/pair frames cannot be
+                // processed after disconnect; frames from other connections
+                // are preserved.
+                self.drain_inbound_for(key, generation);
                 // Only terminalize when this peer has no live replacement; a
                 // same-peer reconnect keeps its new transfers alive.
                 if peer_keys_for_device(&self.connections, &peer_device_id).is_empty() {
@@ -837,9 +908,58 @@ impl PeerRuntime {
                 let _ = ack.send(!self.connections.is_empty());
             }
             RuntimeCommand::Shutdown => {
-                self.peer_connected.store(false, Ordering::SeqCst);
-                *self.active_peer_id.lock().unwrap() = None;
+                self.shutdown_cleanup();
             }
+        }
+    }
+
+    /// Drop queued inbound frames from a closed connection. `ConnectionClosed`
+    /// travels on a separate channel, so frames already queued on `inbound_rx`
+    /// must not be dispatched once the connection is gone. Frames from other
+    /// connections are preserved in order.
+    fn drain_inbound_for(&mut self, key: PeerKey, generation: u64) {
+        let mut deferred = Vec::new();
+        while let Ok(frame) = self.inbound_rx.try_recv() {
+            if frame.key == key && frame.generation == generation {
+                continue; // from the closed connection: discard
+            }
+            deferred.push(frame);
+        }
+        for frame in deferred {
+            let _ = self.inbound_tx.send(frame);
+        }
+    }
+
+    /// Single shutdown path: reset synchronous mirrors, abort every
+    /// reader/writer task, drop connections, and terminalize in-flight
+    /// transfers so nothing reports success after the runtime has stopped.
+    fn shutdown_cleanup(&mut self) {
+        self.peer_connected.store(false, Ordering::SeqCst);
+        *self.active_peer_id.lock().unwrap() = None;
+        let connections = std::mem::take(&mut self.connections);
+        let mut peers: Vec<String> = Vec::new();
+        for (_, connection) in connections {
+            for task in connection.tasks {
+                task.abort();
+            }
+            peers.push(connection.peer_device_id);
+        }
+        // Release any injected input held by a peer that is going away.
+        self.input_source = None;
+        self.watchdog_notified_for = None;
+        // Terminalize in-flight transfers for every peer that was connected.
+        let mut transfer_peers = peers;
+        transfer_peers.sort();
+        transfer_peers.dedup();
+        let mut records = Vec::new();
+        {
+            let mut state = self.state.lock().unwrap();
+            for peer in &transfer_peers {
+                records.extend(state.transfers.fail_peer_transfers(peer));
+            }
+        }
+        for record in records {
+            emit_transfer_record(&record);
         }
     }
 
@@ -924,10 +1044,7 @@ impl PeerRuntime {
 
     fn send_to(&mut self, key: PeerKey, message: Message) {
         if let Some(connection) = self.connections.get(&key) {
-            let _ = connection.tx.send(OutgoingFrame {
-                message,
-                ack: None,
-            });
+            let _ = connection.tx.try_send(OutgoingFrame { message, ack: None });
         }
     }
 
@@ -1010,6 +1127,14 @@ impl PeerRuntime {
         if frame.key == PeerKey::Outbound
             && frame.generation != self.active_outbound_generation
         {
+            return;
+        }
+        // ConnectionClosed travels on a separate channel, so a frame can be
+        // queued before disconnect and delivered after teardown. Only process
+        // frames from a connection that is still live and matches the exact
+        // generation; input/clipboard/pair frames are never applied after
+        // disconnect.
+        if !self.connection_matches(frame.key, frame.generation, &frame.peer_device_id) {
             return;
         }
         // Any live frame from a peer is proof of life for that peer, including
@@ -1108,6 +1233,9 @@ impl PeerRuntime {
                         &frame.peer_device_id,
                         messages,
                     ),
+                    // A second Accept from the receiver must not terminalize a
+                    // transfer that is already in progress.
+                    Err(error) if is_duplicate_accept_error(&error) => {}
                     Err(error) => self.fail_transfer(&transfer_id, &error.to_string()),
                 }
             }
@@ -1307,8 +1435,10 @@ fn spawn_connection(
     peer_device_id: String,
     inbound_tx: mpsc::UnboundedSender<InboundFrame>,
     command_tx: mpsc::UnboundedSender<RuntimeCommand>,
-) -> (mpsc::UnboundedSender<OutgoingFrame>, Vec<JoinHandle<()>>) {
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<OutgoingFrame>();
+) -> (mpsc::Sender<OutgoingFrame>, Vec<JoinHandle<()>>) {
+    // Bounded outgoing queue: a slow/stopped peer cannot grow memory without
+    // limit; producers get an explicit error once the queue is full.
+    let (out_tx, mut out_rx) = mpsc::channel::<OutgoingFrame>(OUTGOING_QUEUE_CAPACITY);
     let peer_fingerprint = stream.peer_fingerprint().map(str::to_string);
     let (mut reader, mut writer) = stream.into_split();
 
@@ -1395,13 +1525,30 @@ mod tests {
     }
 
     fn connection(peer_device_id: &str) -> Connection {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         Connection {
             tx,
             tasks: Vec::new(),
             generation: 0,
             peer_device_id: peer_device_id.to_string(),
         }
+    }
+
+    #[test]
+    fn duplicate_accept_error_is_not_treated_as_a_transfer_failure() {
+        use std::io::{Error, ErrorKind};
+        assert!(is_duplicate_accept_error(&Error::new(
+            ErrorKind::PermissionDenied,
+            "transfer is not offered",
+        )));
+        assert!(!is_duplicate_accept_error(&Error::new(
+            ErrorKind::PermissionDenied,
+            "some other denial",
+        )));
+        assert!(!is_duplicate_accept_error(&Error::new(
+            ErrorKind::NotFound,
+            "transfer is not offered",
+        )));
     }
 
     #[test]
@@ -1451,7 +1598,7 @@ mod tests {
         ));
         let (mut runtime, connected, active) = test_runtime(state);
         for (key, peer) in [(PeerKey::Accepted(1), "pc-b"), (PeerKey::Accepted(2), "pc-c")] {
-            let (tx, _rx) = mpsc::unbounded_channel();
+            let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
             runtime.connections.insert(
                 key,
                 Connection {
@@ -1507,7 +1654,7 @@ mod tests {
         let _ticket_b = ack_rx.await.unwrap();
 
         // Observe writes on the live connection while keeping its real ticket.
-        let (new_tx, mut new_rx) = mpsc::unbounded_channel();
+        let (new_tx, mut new_rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         let replacement = runtime.connections.get(&PeerKey::Outbound).unwrap();
         let generation = replacement.generation;
         let peer_device_id = replacement.peer_device_id.clone();
@@ -1583,7 +1730,7 @@ mod tests {
         (runtime, peer_connected, active_peer_id)
     }
 
-    fn pairing_reply(rx: &mut mpsc::UnboundedReceiver<OutgoingFrame>) -> Message {
+    fn pairing_reply(rx: &mut mpsc::Receiver<OutgoingFrame>) -> Message {
         let frame = rx.try_recv().expect("the peer must receive one pairing verdict");
         assert!(rx.try_recv().is_err(), "a pairing attempt must produce exactly one verdict");
         frame.message
@@ -1606,7 +1753,7 @@ mod tests {
             st.pairing_sessions.lock().unwrap().insert(code.clone(), session);
             code
         };
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         let (mut runtime, _connected, _active) = test_runtime(state.clone());
         runtime.connections.insert(
             PeerKey::Accepted(4),
@@ -1648,7 +1795,7 @@ mod tests {
             st.pairing_sessions.lock().unwrap().insert(code.clone(), session);
             code
         };
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         let (mut runtime, _connected, _active) = test_runtime(state.clone());
         runtime.connections.insert(
             PeerKey::Accepted(5),
@@ -1790,7 +1937,7 @@ mod tests {
             counter.fetch_add(1, Ordering::SeqCst);
             true
         });
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         runtime.connections.insert(
             PeerKey::Outbound,
             Connection {
@@ -1836,7 +1983,7 @@ mod tests {
             counter.fetch_add(1, Ordering::SeqCst);
             true
         });
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         runtime.connections.insert(
             PeerKey::Accepted(1),
             Connection {
@@ -1865,8 +2012,8 @@ mod tests {
             crate::AppState::new(dir.path().to_path_buf()).unwrap(),
         ));
         let (mut runtime, _connected, active) = test_runtime(state);
-        let (inactive_tx, mut inactive_rx) = mpsc::unbounded_channel();
-        let (active_tx, mut active_rx) = mpsc::unbounded_channel();
+        let (inactive_tx, mut inactive_rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
+        let (active_tx, mut active_rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         runtime.connections.insert(
             PeerKey::Accepted(1),
             Connection {
@@ -1914,7 +2061,7 @@ mod tests {
         let state = Arc::new(Mutex::new(app));
         let (mut runtime, _connected, _active) = test_runtime(state);
 
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         runtime.connections.insert(
             PeerKey::Outbound,
             Connection {
@@ -1935,7 +2082,7 @@ mod tests {
         });
 
         fn drain_outbound(
-            rx: &mut mpsc::UnboundedReceiver<OutgoingFrame>,
+            rx: &mut mpsc::Receiver<OutgoingFrame>,
             chunk_count: &mut usize,
             chunk_bytes: &mut usize,
             complete_count: &mut usize,
@@ -1995,7 +2142,7 @@ mod tests {
         let state = Arc::new(Mutex::new(app));
         let (mut runtime, _connected, _active) = test_runtime(state);
 
-        let (old_tx, mut old_rx) = mpsc::unbounded_channel();
+        let (old_tx, mut old_rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         runtime.connections.insert(
             PeerKey::Outbound,
             Connection {
@@ -2033,7 +2180,7 @@ mod tests {
 
         // Keep the replacement connection's real generation and peer id, but
         // route its writes to an observable channel.
-        let (new_tx, mut new_rx) = mpsc::unbounded_channel();
+        let (new_tx, mut new_rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         let replacement = runtime.connections.get(&PeerKey::Outbound).unwrap();
         let generation = replacement.generation;
         let peer_device_id = replacement.peer_device_id.clone();
@@ -2081,7 +2228,7 @@ mod tests {
         std::fs::write(&source, Vec::new()).unwrap();
         let state = Arc::new(Mutex::new(app));
         let (mut runtime, _connected, _active) = test_runtime(state);
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         runtime.connections.insert(
             PeerKey::Outbound,
             Connection {
@@ -2131,7 +2278,7 @@ mod tests {
         let (offer, _) = app.transfers.create_offer(&source, "pc-b").unwrap();
         let state = Arc::new(Mutex::new(app));
         let (mut runtime, _connected, _active) = test_runtime(state);
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         runtime.connections.insert(
             PeerKey::Outbound,
             Connection {
@@ -2185,7 +2332,7 @@ mod tests {
         ));
         let (mut runtime, peer_connected, active_peer_id) = test_runtime(state);
 
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         runtime.connections.insert(
             PeerKey::Outbound,
             Connection {
@@ -2247,7 +2394,7 @@ mod tests {
         let state = Arc::new(Mutex::new(app));
         let (mut runtime, _connected, _active) = test_runtime(state);
         for (key, peer) in [(PeerKey::Accepted(0), "pc-b"), (PeerKey::Accepted(1), "pc-c")] {
-            let (tx, _rx) = mpsc::unbounded_channel();
+            let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
             runtime.connections.insert(
                 key,
                 Connection {
@@ -2316,7 +2463,7 @@ mod tests {
             crate::AppState::new(dir.path().to_path_buf()).unwrap(),
         ));
         let (mut runtime, _connected, _active) = test_runtime(state);
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         runtime.connections.insert(
             PeerKey::Accepted(1),
             Connection {
@@ -2352,7 +2499,7 @@ mod tests {
             crate::AppState::new(dir.path().to_path_buf()).unwrap(),
         ));
         let (mut runtime, _connected, _active) = test_runtime(state);
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
         drop(rx);
         runtime.connections.insert(
             PeerKey::Accepted(1),
@@ -2607,6 +2754,10 @@ mod tests {
         );
         let state = Arc::new(Mutex::new(app));
         let (mut runtime, _connected, _active) = test_runtime(state);
+        // The stale-frame guard requires a live connection matching this frame.
+        let mut conn = connection("pc-b");
+        conn.generation = 1;
+        runtime.connections.insert(PeerKey::Accepted(1), conn);
 
         runtime.dispatch(InboundFrame {
             key: PeerKey::Accepted(1),
@@ -2636,5 +2787,155 @@ mod tests {
             "the offering peer must be able to cancel its own incoming transfer"
         );
         assert_eq!(record.message.as_deref(), Some("changed mind"));
+    }
+
+    #[test]
+    fn inbound_frames_queued_before_disconnect_are_not_dispatched_after_close() {
+        // Regression: ConnectionClosed travels on the commands channel while
+        // inbound frames travel on a separate channel. A frame queued before
+        // disconnect could still be dispatched after the connection was torn
+        // down, injecting input / applying clipboard / consuming pairing.
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::AppState::new(dir.path().to_path_buf()).unwrap();
+        app.trust.grant("pc-b", caps());
+        let state = Arc::new(Mutex::new(app));
+        let (mut runtime, _connected, _active) = test_runtime(state.clone());
+        let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
+        runtime.connections.insert(
+            PeerKey::Accepted(1),
+            Connection {
+                tx,
+                tasks: Vec::new(),
+                generation: 1,
+                peer_device_id: "pc-b".into(),
+            },
+        );
+        // Queue an inbound file offer BEFORE the connection-closed notification.
+        runtime
+            .inbound_tx
+            .send(InboundFrame {
+                key: PeerKey::Accepted(1),
+                generation: 1,
+                peer_device_id: "pc-b".into(),
+                peer_fingerprint: None,
+                message: Message::FileTransferOffer(mymouse_protocol::FileOffer {
+                    transfer_id: "after-close".into(),
+                    from_device_id: "pc-b".into(),
+                    name: "late.txt".into(),
+                    size: 1,
+                    sha256: "x".into(),
+                    mime: None,
+                }),
+            })
+            .unwrap();
+        runtime.handle_command(RuntimeCommand::ConnectionClosed {
+            key: PeerKey::Accepted(1),
+            generation: 1,
+            peer_device_id: "pc-b".into(),
+        });
+        // Drain exactly like `run()` does after the close is processed.
+        while let Ok(frame) = runtime.inbound_rx.try_recv() {
+            runtime.dispatch(frame);
+        }
+        let st = state.lock().unwrap();
+        assert!(
+            st.transfers.history().iter().all(|t| t.transfer_id != "after-close"),
+            "an inbound frame queued before disconnect must not be processed after disconnect"
+        );
+    }
+
+    #[tokio::test]
+    async fn acked_send_does_not_hang_forever_without_writer_ack() {
+        // Regression: `send`/`send_to`/`send_to_connection` awaited the ack
+        // oneshot with no timeout, so sendClipboard/offerFile/pairing could
+        // hang forever when no runtime/writer ever resolved it.
+        let (commands_tx, _commands_rx) = mpsc::unbounded_channel::<RuntimeCommand>();
+        let handle = PeerRuntimeHandle {
+            commands: commands_tx,
+            identity: Arc::new(Mutex::new(None)),
+            input_gate: Arc::new(AtomicBool::new(true)),
+            peer_connected: Arc::new(AtomicBool::new(true)),
+            active_peer_id: Arc::new(Mutex::new(None)),
+        };
+        // No runtime drains `commands`, so no ack is ever sent.
+        let result = tokio::time::timeout(
+            Duration::from_secs(15),
+            handle.send(Message::Status {
+                connected: true,
+                devices: vec![],
+            }),
+        )
+        .await;
+        let inner = result.expect("an acked send must not hang forever");
+        assert!(inner.is_err(), "an unanswered ack must surface an error, not hang");
+    }
+
+    #[tokio::test]
+    async fn shutdown_resets_state_aborts_tasks_and_cleans_transfers() {
+        // Regression: shutdown left connected_now/active_peer_id stale, did not
+        // abort reader/writer tasks, and left in-flight transfers dangling.
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::AppState::new(dir.path().to_path_buf()).unwrap();
+        app.trust.grant("pc-b", caps());
+        let state = Arc::new(Mutex::new(app));
+        let (mut runtime, peer_connected, active_peer_id) = test_runtime(state.clone());
+        let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
+        let finished = Arc::new(AtomicBool::new(false));
+        let flag = finished.clone();
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            flag.store(true, Ordering::SeqCst);
+        });
+        runtime.connections.insert(
+            PeerKey::Accepted(1),
+            Connection {
+                tx,
+                tasks: vec![task],
+                generation: 1,
+                peer_device_id: "pc-b".into(),
+            },
+        );
+        peer_connected.store(true, Ordering::SeqCst);
+        *active_peer_id.lock().unwrap() = Some("pc-b".into());
+        {
+            let mut st = state.lock().unwrap();
+            st.transfers.handle_offer(
+                mymouse_protocol::FileOffer {
+                    transfer_id: "in-flight".into(),
+                    from_device_id: "pc-b".into(),
+                    name: "a.txt".into(),
+                    size: 4,
+                    sha256: "x".into(),
+                    mime: None,
+                },
+                "pc-b",
+            );
+        }
+        runtime.command_sender.send(RuntimeCommand::Shutdown).unwrap();
+        runtime.run().await;
+
+        assert!(!peer_connected.load(Ordering::SeqCst), "connected_now must not stay stale");
+        assert!(active_peer_id.lock().unwrap().is_none(), "active_peer_id must be cleared");
+        assert!(runtime.connections.is_empty(), "all connections must be dropped");
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !finished.load(Ordering::SeqCst),
+            "reader/writer tasks must be aborted on shutdown"
+        );
+
+        let st = state.lock().unwrap();
+        let record = st
+            .transfers
+            .history()
+            .iter()
+            .rev()
+            .find(|t| t.transfer_id == "in-flight")
+            .expect("transfer history must survive shutdown");
+        assert_eq!(
+            record.state,
+            crate::file_transfer::TransferState::Cancelled,
+            "in-flight transfers must be terminalized on shutdown"
+        );
     }
 }
