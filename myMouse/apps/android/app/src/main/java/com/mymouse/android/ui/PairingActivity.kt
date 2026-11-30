@@ -7,13 +7,11 @@ import android.provider.Settings
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.zxing.integration.android.IntentIntegrator
-import com.mymouse.android.MyMouseApp
 import com.mymouse.android.bridge.BridgeConnectRequest
 import com.mymouse.android.bridge.BridgeProvider
 import com.mymouse.android.bridge.DEFAULT_MYMOUSE_PORT
+import com.mymouse.android.bridge.PinnedTlsBridge
 import com.mymouse.android.bridge.SessionRegistry
-import com.mymouse.android.data.Capabilities
-import com.mymouse.android.data.TrustedDevice
 import com.mymouse.android.databinding.ActivityPairingBinding
 import kotlinx.coroutines.launch
 
@@ -76,24 +74,29 @@ class PairingActivity : AppCompatActivity() {
                 "A valid 64-hex SHA-256 certificate fingerprint is required. No connection was attempted."
             return
         }
-        if (!bridge.verifyCode(code, code)) {
-            binding.pairingResult.text = "The pairing code must be six digits."
-            return
-        }
-
         pendingCode = code
         pendingHostId = hostId
-        binding.pairingResult.text = "Connecting to $address:$port with certificate pinning..."
         val localId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
             ?.takeIf { it.isNotBlank() } ?: "android-device"
         val localName = Build.MODEL.takeIf { it.isNotBlank() } ?: "Android"
-        val prefs = getSharedPreferences("mymouse_settings", MODE_PRIVATE)
-        val caps = Capabilities(
-            input = prefs.getBoolean("cap_input", true),
-            clipboard = prefs.getBoolean("cap_clipboard", true),
-            files = prefs.getBoolean("cap_files", true),
-            screen = prefs.getBoolean("cap_screen", true),
-        )
+
+        // C1: this device's persisted client-cert SHA-256 DER fingerprint.
+        // It is what the host must bind + pin in its pairing session.
+        val deviceFingerprint = (bridge as? PinnedTlsBridge)?.deviceClientCertFingerprint()
+
+        // C2 no self-grant: pairing code MUST come from host `pairingUri`, and
+        // host `approvePairing(code, peerId=localId, fingerprint=deviceFingerprint, verified=true)`
+        // must run before we can receive `PairApprove`. We do NOT self-verify,
+        // self-approve, or persist any trust entry; trust is granted on the host.
+        //   host pairingUri(peerId=localId, fingerprint=deviceFingerprint)
+        //     -> mymouse://pair?code=<code>&id=<hostId>
+        //   host approvePairing(code, localId, deviceFingerprint, verified=true)
+        // Drive those host calls (out-of-band full-fingerprint verification) before connecting.
+        binding.pairingResult.text = buildString {
+            append("Connecting to $address:$port over pinned mutual TLS... ")
+            append("This device id=$localId; client-cert SHA-256=${deviceFingerprint ?: "unavailable"}. ")
+            append("Host must register + approve THIS device's fingerprint (pairingUri + approvePairing).")
+        }
 
         lifecycleScope.launch {
             try {
@@ -109,22 +112,18 @@ class PairingActivity : AppCompatActivity() {
                         deviceName = localName,
                     )
                 )
-                (application as MyMouseApp).trustStore.upsert(
-                    TrustedDevice(
-                        deviceId = hostId,
-                        name = "Paired host ($hostId)",
-                        capabilities = caps,
-                        fingerprint = fingerprint,
-                    )
-                )
+                // C2 no self-grant: do NOT write a local trusted-device entry.
+                // Trust is granted on the host by approvePairing; we only
+                // install the live session.
                 SessionRegistry.install(session)
                 binding.pairingResult.text =
-                    "Paired with $hostId over pinned TLS (${bridge.implementationName()}). " +
-                        "Host approved the code; fingerprint $fingerprint is now stored."
+                    "Paired with $hostId over pinned mutual TLS (${bridge.implementationName()}). " +
+                        "Host approved (pairingUri + approvePairing); no local trust entry was created. " +
+                        "Pinned server fingerprint $fingerprint. This device client-cert SHA-256=${deviceFingerprint ?: "unavailable"}."
             } catch (e: Exception) {
                 SessionRegistry.clear()
                 binding.pairingResult.text =
-                    "Pairing failed (no trust entry stored): ${e.javaClass.simpleName}: ${e.message}"
+                    "Pairing failed (no trust entry stored; no self-grant): ${e.javaClass.simpleName}: ${e.message}"
             }
         }
     }

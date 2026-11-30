@@ -14,8 +14,9 @@ must happen on a machine with Android SDK/Gradle before any runtime claim is mad
 | Bridge API (`MyMouseBridge`, `BridgeSession`) | Implemented, source-only | Pairing helpers, `connect`, `connectAndPair`, message send/receive, close. |
 | Bridge selection | Implemented, source-only | `BridgeProvider`: real generated native binding if present → Kotlin `PinnedTlsBridge` → explicitly-labelled `StubMyMouseBridge` (network throws). |
 | v2 wire codec | Implemented, source-only | `WireProtocol.kt` mirrors bincode 1.3 fixint LE + 2-byte LE version; frame header is `u32 BE`. Byte layout is pinned by the Rust golden test in `shared/android-bridge/src/transport.rs`. |
-| Pinned TLS | Implemented, source-only | Custom `X509TrustManager` compares SHA-256 of the DER end-entity cert against 64 lowercase hex chars; hostname/CA chain cannot substitute. Post-handshake pin re-check. |
-| Pairing UI | Implemented, source-only | QR/manual code + host id + address/port + fingerprint; trust entry is written **only after** `PairApprove` on the pinned socket. |
+| Pinned TLS | Implemented, source-only | **Mutual** TLS. Server pinned by SHA-256 of the DER end-entity cert against 64 lowercase hex chars; hostname/CA chain cannot substitute; post-handshake pin re-check. Client side presents a **persisted per-device keypair** (Android Keystore alias `mymouse_device_identity`, generated once) via `X509KeyManager`; `SSLContext.init` is never called with `null` key managers. The backend production listener requires `client_auth_mandatory` + pinned client cert. **C1.** |
+| Device client-cert fingerprint | Implemented, source-only | `PinnedTlsBridge.deviceClientCertFingerprint()`: SHA-256 over DER of this device's persisted client cert (lowercase hex; backend `certificate_fingerprint` parity), cached + persisted (SharedPreferences `mymouse_device_client_cert_sha256` when a `Context` is provided). Registered with the host through pairing. **C1.** |
+| Pairing UI | Implemented, source-only | QR/manual code + host id + address/port + host-fingerprint; pairing code comes from host `pairingUri`. **C2 no self-grant:** no local trusted-device entry is written; trust is granted on the host by `approvePairing`; `PairApprove` on the pinned mutual-TLS socket is required. |
 | File transfer UI | Implemented, source-only | Real v2 offer/accept/chunk/complete with SHA-256 and size verification, 64 MiB local cap, sanitized filenames. Requires a paired pinned host. |
 | Remote screen touch input | Implemented, source-only | Touch gestures are encoded as MINP/1 and sent as v2 `InputEvent` frames. |
 | Remote screen **video** | Not implemented | No decoder/renderer dependency; the UI says so and does not claim streaming. |
@@ -32,8 +33,10 @@ must happen on a machine with Android SDK/Gradle before any runtime claim is mad
 - `generatePairingCode()`, `buildPairingUri(code, peerId)`, `parsePairingUri(uri)`,
   `verifyCode(expected, entered)` — pure helpers matching `pairing.rs`.
 - `normalizeFingerprint(value)` — accepts colons/spaces/uppercase, returns 64 lowercase hex chars.
-- `suspend connect(request)` — TLS + pin check only, for already-trusted peers.
-- `suspend connectAndPair(request)` — sends `Hello` + `PairCode`, requires `PairApprove`.
+- `suspend connect(request)` — mutual TLS + pin check + **v2 `Hello` FIRST** (version 2, device id/name); for already-trusted peers. **C2.**
+- `suspend connectAndPair(request)` — mutual TLS + pinned server + **trusted v2 `Hello` first**, then `PairCode` once, requires `PairApprove`; no self-grant. **C2.**
+- `PinnedTlsBridge.deviceClientCertFingerprint()` — SHA-256 DER fingerprint of this device's persisted client keypair; register it through host `pairingUri` + `approvePairing`. **C1.**
+- `verifyCode(expected, entered)` — 6-digit check + constant-time comparison (`WireProtocol.constantTimeEquals`).
 - `BridgeSession.send`, `awaitMessage`, listeners, `close` — one serialized writer, one reader coroutine.
 
 `BridgeConnectRequest` carries host, port, peer id/name, pinned fingerprint,
@@ -51,6 +54,24 @@ Read from source, not guessed:
 - The backend pins `sha256(DER end-entity certificate)` as lowercase hex and
   ignores intermediates and DNS names. The Kotlin trust manager and the
   post-handshake check do the same.
+- **Mutual TLS (C1):** backend `bind_pinned` requires `client_auth_mandatory`
+  and rejects a client cert whose `sha256(DER)` is not in `client_pins`. Android
+  presents a persisted per-device keypair via `X509KeyManager`; the device's
+  client-cert SHA-256 DER fingerprint is registered through host pairing
+  (`pairingUri(peerId, fingerprint)` + `approvePairing(..., verified=true)`),
+  which inserts it into `client_pins`. Never `SSLContext.init(null, ...)`.
+- **v2 Hello first (C2):** `Hello { version = 2, device_id, name }` is the first
+  frame on every pinned mutual-TLS connection; backend gates `PairCode` on the
+  trusted-Hello connection. `PairCode` is sent once; `PairApprove` required.
+  `PairingSession`/`PairSession` (shared + backend) are peer+fingerprint bound,
+  one-time (`consume`), TTL=300s, constant-time; no self-grant.
+- C2 host pairing contract (`PinnedTlsBridge.PAIRING_CONTRACT`; host endpoints
+  are read-only `backend/src/main.rs`, NOT edited here):
+  1. host `pairingUri(peerId=<deviceId>, fingerprint=<deviceClientCertFingerprint>)`
+     → `mymouse://pair?code=<6-digit>&id=<hostId>`; session bound to THIS device + cert;
+  2. host `approvePairing(code, peerId, fingerprint, verified=true)` → approves +
+     grants trust + pins client cert (out-of-band full-fingerprint verification); NO self-grant;
+  3. Android: pinned mutual TLS + v2 `Hello` first + one-time `PairCode` + `PairApprove`.
 
 ## InputEvent payload (MINP/1)
 
@@ -93,7 +114,7 @@ No emulator/device was available. On a machine with Android SDK + emulator:
 2. Build and install: `.\gradlew.bat :app:installDebug`.
 3. Launch app and confirm MainActivity renders and navigation buttons open Pairing, Trusted devices, File transfer, Remote screen, and Settings.
 4. In Settings, open Accessibility settings and confirm the myMouse service is listed; enable it only for testing.
-5. Pairing flow: enter a 6-digit code and host id; confirm the UI requires explicit approval before storing a trusted device.
+5. Pairing flow: enter a 6-digit code and host id; host `pairingUri` + `approvePairing` (with this device's client-cert SHA-256) must approve; confirm NO local trusted-device entry is created (no self-grant).
 6. QR flow: scan a `mymouse://pair?code=123456&id=host1` QR and confirm fields populate.
 7. File transfer: with no paired session, confirm the UI refuses and says no transfer will be attempted; then repeat with a real paired, files-enabled host to verify offer/chunk/verify.
 8. Remote screen: confirm placeholder clearly states streaming is not implemented.
