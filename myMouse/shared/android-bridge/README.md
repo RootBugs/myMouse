@@ -38,8 +38,14 @@ Windows host, or accessibility injection.
 - TLS identity: SHA-256 hex of the **DER end-entity certificate only**, compared
   to the pinned value (lowercase, 64 hex digits). No CA chain or DNS name is
   accepted as an alternative trust anchor. SNI `mymouse.local` matches the backend.
-- InputEvent bytes are defined by `InputEventCodec.kt` (MINP/1, 20 bytes). This
-  crate deliberately treats them as opaque, exactly like `mymouse-protocol`.
+- `Message::InputEvent.payload` carries **backend-exact `CapturedEvent`** bytes
+  (C3): bincode 1.3 fixint LE `CapturedEvent` from `backend/src/input.rs`
+  (`Key`/`MouseMove`/`MouseButton`/`MouseWheel`; inbound `Hotkey` rejected).
+  `InputEventCodec.kt` mirrors this; `encode_captured_event` is the Rust
+  reference. Golden vectors in `src/protocol.rs` pin exact bytes. Backend only
+  injects when `Message::InputEvent.target == local_device_id` (`can_inject`)
+  and `caps.input`. `Message::InputEvent`'s own framing inside `mymouse-protocol`
+  is unchanged.
 
 ## UniFFI / Android NDK (not run in this environment)
 

@@ -54,7 +54,10 @@ class SettingsActivity : AppCompatActivity() {
         switch.isChecked = prefs.getBoolean(key, default)
         switch.setOnCheckedChangeListener { _, checked ->
             prefs.edit().putBoolean(key, checked).apply()
-            binding.settingsStatus.text = "Saved $key=$checked locally."
+            // H1: a live toggle must take effect immediately on authorization;
+            // InputRouter re-reads trust + per-device caps + these prefs per event.
+            InputRouter.onCapabilitiesChanged()
+            binding.settingsStatus.text = "Saved $key=$checked locally; live authorization updated."
         }
     }
 }
