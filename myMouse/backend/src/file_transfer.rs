@@ -375,10 +375,24 @@ impl FileTransferManager {
         if self.settings.auto_accept {
             match self.accept(&offer.transfer_id) {
                 Ok(messages) => messages,
-                Err(error) => vec![Message::FileTransferReject {
-                    transfer_id: offer.transfer_id,
-                    reason: Some(format!("cannot prepare transfer: {error}")),
-                }],
+                Err(error) => {
+                    // Roll back the inserted incoming transfer so a failed
+                    // auto-accept does not leak a slot, and remove any partial
+                    // `.part` file that was created for it.
+                    let transfer_id = offer.transfer_id.clone();
+                    if let Some(incoming) = self.incoming.remove(&transfer_id) {
+                        let _ = fs::remove_file(&incoming.part_path);
+                        let mut record = incoming.record;
+                        record.state = TransferState::Failed;
+                        record.message = Some(format!("cannot prepare transfer: {error}"));
+                        record.updated_at_ms = now_ms();
+                        self.push_history(record);
+                    }
+                    vec![Message::FileTransferReject {
+                        transfer_id: offer.transfer_id,
+                        reason: Some(format!("cannot prepare transfer: {error}")),
+                    }]
+                }
             }
         } else {
             Vec::new()
@@ -410,12 +424,16 @@ impl FileTransferManager {
     }
 
     pub fn reject(&mut self, transfer_id: &str, reason: Option<String>) -> Vec<Message> {
-        if let Some(mut incoming) = self.incoming.remove(transfer_id) {
-            incoming.record.state = TransferState::Rejected;
-            incoming.record.message = reason.clone();
-            incoming.record.updated_at_ms = now_ms();
-            self.push_history(incoming.record);
-        }
+        // Only emit FileTransferReject when an incoming transfer was actually
+        // removed, and never leave its partial `.part` file on disk.
+        let Some(mut incoming) = self.incoming.remove(transfer_id) else {
+            return Vec::new();
+        };
+        let _ = fs::remove_file(&incoming.part_path);
+        incoming.record.state = TransferState::Rejected;
+        incoming.record.message = reason.clone();
+        incoming.record.updated_at_ms = now_ms();
+        self.push_history(incoming.record);
         vec![Message::FileTransferReject {
             transfer_id: transfer_id.to_string(),
             reason,
@@ -427,6 +445,15 @@ impl FileTransferManager {
             let outgoing = self.outgoing.get_mut(transfer_id).ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "unknown transfer")
             })?;
+            // Only a fresh offer may start the chunk pump. A duplicate
+            // FileTransferAccept must not spawn a second pump and
+            // duplicate/out-of-order chunks.
+            if outgoing.record.state != TransferState::Offered {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "transfer is not offered",
+                ));
+            }
             outgoing.record.state = TransferState::InProgress;
             outgoing.record.updated_at_ms = now_ms();
             outgoing.record.clone()
@@ -552,42 +579,63 @@ impl FileTransferManager {
     }
 
     pub fn handle_complete(&mut self, transfer_id: &str) -> std::io::Result<TransferRecord> {
-        let mut incoming = self.incoming.get(transfer_id).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::NotFound, "unknown transfer")
-        })?;
-        if !matches!(
-            incoming.record.state,
-            TransferState::Accepted | TransferState::InProgress
-        ) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "transfer is not approved",
-            ));
+        {
+            let incoming = self.incoming.get(transfer_id).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "unknown transfer")
+            })?;
+            if !matches!(
+                incoming.record.state,
+                TransferState::Accepted | TransferState::InProgress
+            ) {
+                // Not a fallible-I/O path on the `.part` file itself, but it is
+                // still a terminal error for this completion attempt.
+                return Err(self.fail_incoming_error(
+                    transfer_id,
+                    std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "transfer is not approved",
+                    ),
+                ));
+            }
         }
-        let mut incoming = self.incoming.remove(transfer_id).expect("checked above");
-        let on_disk = fs::metadata(&incoming.part_path)?.len();
-        if on_disk != incoming.record.size || incoming.record.bytes_transferred != incoming.record.size {
-            incoming.record.state = TransferState::Failed;
-            incoming.record.message = Some("size mismatch".into());
-            incoming.record.updated_at_ms = now_ms();
-            let _ = fs::remove_file(&incoming.part_path);
-            self.push_history(incoming.record.clone());
-            return Ok(incoming.record);
+
+        // Every fallible step runs while `incoming` stays in the map; the entry
+        // is only removed after the transfer has fully succeeded. Any error
+        // path removes the `.part` file, pushes a Failed record, then removes
+        // the entry, leaving `mark_failed` safe to call afterwards.
+        let (part_path, size, bytes_transferred, expected_sha256, name, stored_path) = {
+            let incoming = self.incoming.get(transfer_id).expect("checked above");
+            (
+                incoming.part_path.clone(),
+                incoming.record.size,
+                incoming.record.bytes_transferred,
+                incoming.record.sha256.clone(),
+                incoming.record.name.clone(),
+                incoming.record.path.clone(),
+            )
+        };
+
+        let on_disk = match fs::metadata(&part_path) {
+            Ok(metadata) => metadata.len(),
+            Err(error) => return Err(self.fail_incoming_error(transfer_id, error)),
+        };
+        if on_disk != size || bytes_transferred != size {
+            return Ok(self.finish_incoming_failed(transfer_id, "size mismatch"));
         }
-        let actual = sha256_file(&incoming.part_path)?;
-        if actual != incoming.record.sha256 {
-            incoming.record.state = TransferState::Failed;
-            incoming.record.message = Some("sha256 mismatch".into());
-            incoming.record.updated_at_ms = now_ms();
-            let _ = fs::remove_file(&incoming.part_path);
-            self.push_history(incoming.record.clone());
-            return Ok(incoming.record);
+        let actual = match sha256_file(&part_path) {
+            Ok(hash) => hash,
+            Err(error) => return Err(self.fail_incoming_error(transfer_id, error)),
+        };
+        if actual != expected_sha256 {
+            return Ok(self.finish_incoming_failed(transfer_id, "sha256 mismatch"));
         }
-        let final_path = PathBuf::from(incoming.record.path.clone().unwrap_or_else(|| {
-            default_save_dir().join(&incoming.record.name).to_string_lossy().to_string()
+        let final_path = PathBuf::from(stored_path.unwrap_or_else(|| {
+            default_save_dir().join(&name).to_string_lossy().to_string()
         }));
         if let Some(parent) = final_path.parent() {
-            fs::create_dir_all(parent)?;
+            if let Err(error) = fs::create_dir_all(parent) {
+                return Err(self.fail_incoming_error(transfer_id, error));
+            }
         }
         // Avoid overwriting by adding suffix.
         let mut dest = final_path.clone();
@@ -604,21 +652,48 @@ impl FileTransferManager {
                 }
             }
             if !found {
-                incoming.record.state = TransferState::Failed;
-                incoming.record.message = Some("destination name exhausted".into());
-                incoming.record.updated_at_ms = now_ms();
-                let _ = fs::remove_file(&incoming.part_path);
-                self.push_history(incoming.record.clone());
-                return Ok(incoming.record);
+                return Ok(self.finish_incoming_failed(transfer_id, "destination name exhausted"));
             }
         }
-        fs::rename(&incoming.part_path, &dest)?;
+        if let Err(error) = fs::rename(&part_path, &dest) {
+            return Err(self.fail_incoming_error(transfer_id, error));
+        }
+
+        // Success: only now remove the entry.
+        let mut incoming = self.incoming.remove(transfer_id).expect("checked above");
         incoming.record.state = TransferState::Completed;
         incoming.record.path = Some(dest.to_string_lossy().to_string());
         incoming.record.bytes_transferred = incoming.record.size;
         incoming.record.updated_at_ms = now_ms();
         self.push_history(incoming.record.clone());
         Ok(incoming.record)
+    }
+
+    /// Terminal failure for a completion attempt: remove `.part`, push a Failed
+    /// record, remove the entry, and return the original io error.
+    fn fail_incoming_error(&mut self, transfer_id: &str, error: std::io::Error) -> std::io::Error {
+        self.finish_incoming_failed(transfer_id, &error.to_string());
+        error
+    }
+
+    /// Remove `.part`, push a Failed record, then remove the entry.
+    fn finish_incoming_failed(&mut self, transfer_id: &str, message: &str) -> TransferRecord {
+        // 1. remove the partial `.part` file (if any)
+        if let Some(incoming) = self.incoming.get(transfer_id) {
+            let _ = fs::remove_file(&incoming.part_path);
+        }
+        // 2. mark Failed + push history while the record is still available
+        let record = {
+            let incoming = self.incoming.get_mut(transfer_id).expect("checked above");
+            incoming.record.state = TransferState::Failed;
+            incoming.record.message = Some(message.to_string());
+            incoming.record.updated_at_ms = now_ms();
+            incoming.record.clone()
+        };
+        self.push_history(record.clone());
+        // 3. remove the entry last
+        self.incoming.remove(transfer_id);
+        record
     }
 
     /// Apply a rejection received from the peer.
@@ -1240,5 +1315,181 @@ mod tests {
             !replayed_chunk_matches(&mut truncated, &[1, 2, 3, 4]).unwrap(),
             "genuinely truncated stored bytes must still be a conflict"
         );
+    }
+
+    // ---- Regression: defect 1 — handle_complete removes the entry before
+    // fallible I/O. On any io error the `.part` file must not leak, a Failed
+    // record must be pushed, the entry removed only after success, and
+    // mark_failed must still be safe to call afterwards.
+    #[test]
+    fn handle_complete_on_io_error_removes_part_pushes_failed_and_removes_entry() {
+        let dir = tempdir().unwrap();
+        let digest = sha256_hex(b"ab");
+        let mut mgr = FileTransferManager::new(
+            "pc-a",
+            FileTransferSettings {
+                auto_accept: true,
+                save_dir: dir.path().to_string_lossy().to_string(),
+                max_transfer_bytes: 1024,
+            },
+        );
+        mgr.handle_offer(offer_with_id("io-1", 2, &digest), "pc-b");
+        mgr.handle_chunk(FileChunk {
+            transfer_id: "io-1".into(),
+            offset: 0,
+            data: b"ab".to_vec(),
+            last: true,
+        })
+        .unwrap();
+        let part = dir.path().join("note.txt.io-1.part");
+        assert!(part.exists(), "accepted transfer must have a .part file");
+
+        // Remove the .part out from under the transfer so fs::metadata inside
+        // handle_complete hits an io error after any entry handling.
+        fs::remove_file(&part).unwrap();
+
+        let result = mgr.handle_complete("io-1");
+        assert!(result.is_err(), "io error must propagate, got {result:?}");
+        assert!(!part.exists(), "no .part file may leak on an error path");
+        assert!(
+            !mgr.owns_incoming("io-1", "pc-b"),
+            "the incoming entry must not remain active after a failed completion"
+        );
+        let failed = mgr
+            .history()
+            .iter()
+            .find(|r| r.transfer_id == "io-1" && r.state == TransferState::Failed)
+            .expect("a Failed record must be pushed on every error path");
+        assert!(failed.message.is_some(), "Failed record should carry the error");
+        assert!(
+            !dir.path().join("note.txt").exists(),
+            "no final output may appear on a failed completion"
+        );
+        // Cleanup must leave mark_failed able to operate safely on the record.
+        let recovered = mgr.mark_failed("io-1", "late").expect("history fallback must find the record");
+        assert_eq!(recovered.state, TransferState::Failed);
+    }
+
+    // ---- Regression: defect 2 — reject() removes incoming but never deletes
+    // the `.part` file, and always emits FileTransferReject even when nothing
+    // was removed.
+    #[test]
+    fn reject_deletes_part_file_and_only_replies_when_something_was_removed() {
+        let dir = tempdir().unwrap();
+        let mut mgr = FileTransferManager::new(
+            "pc-a",
+            FileTransferSettings {
+                auto_accept: true,
+                save_dir: dir.path().to_string_lossy().to_string(),
+                max_transfer_bytes: 1024,
+            },
+        );
+        mgr.handle_offer(offer_with_id("reject-1", 8, "x"), "pc-b");
+        mgr.handle_chunk(FileChunk {
+            transfer_id: "reject-1".into(),
+            offset: 0,
+            data: b"part".to_vec(),
+            last: false,
+        })
+        .unwrap();
+        let part = dir.path().join("note.txt.reject-1.part");
+        assert!(part.exists(), "partial file should exist before reject");
+
+        let replies = mgr.reject("reject-1", Some("no".into()));
+        assert!(
+            matches!(replies.first(), Some(Message::FileTransferReject { .. })),
+            "rejecting an active incoming transfer must send FileTransferReject"
+        );
+        assert!(!part.exists(), "reject must delete the partial .part file");
+        assert!(!mgr.owns_incoming("reject-1", "pc-b"));
+
+        let again = mgr.reject("reject-1", Some("no".into()));
+        assert!(
+            again.is_empty(),
+            "FileTransferReject must only be sent when something was actually removed, got {again:?}"
+        );
+    }
+
+    // ---- Regression: defect 3 — auto-accept error path leaves `incoming`
+    // inserted (leaks a slot) and any partial `.part` on disk.
+    #[test]
+    fn auto_accept_failure_removes_incoming_and_partial_part() {
+        let dir = tempdir().unwrap();
+        let mut mgr = FileTransferManager::new(
+            "pc-a",
+            FileTransferSettings {
+                auto_accept: true,
+                save_dir: dir.path().to_string_lossy().to_string(),
+                max_transfer_bytes: 1024,
+            },
+        );
+        // Pre-plant the predictable part path so accept()'s create_new fails.
+        let part = dir.path().join("note.txt.pre-1.part");
+        fs::write(&part, b"").unwrap();
+
+        let replies = mgr.handle_offer(offer_with_id("pre-1", 4, "x"), "pc-b");
+
+        assert!(
+            matches!(replies.first(), Some(Message::FileTransferReject { .. })),
+            "failed auto-accept must send FileTransferReject, got {replies:?}"
+        );
+        assert!(
+            !mgr.owns_incoming("pre-1", "pc-b"),
+            "a failed auto-accept must not leak an incoming slot"
+        );
+        assert!(
+            !part.exists(),
+            "a failed auto-accept must remove any partial .part file"
+        );
+    }
+
+    // ---- Regression: defect 4 — handle_accept has no state==Offered guard,
+    // so a duplicate FileTransferAccept starts a second next_chunks pump and
+    // duplicates/out-of-orders chunks.
+    #[test]
+    fn duplicate_accept_is_rejected_unless_state_is_offered() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("accept.bin");
+        fs::write(&src, b"hello world").unwrap();
+
+        let mut sender = FileTransferManager::new(
+            "pc-a",
+            FileTransferSettings {
+                auto_accept: true,
+                save_dir: dir.path().to_string_lossy().to_string(),
+                max_transfer_bytes: 1024 * 1024,
+            },
+        );
+        let (offer, _) = sender.create_offer(&src, "pc-b").unwrap();
+        let transfer_id = offer.transfer_id.clone();
+
+        let first = sender.handle_accept(&transfer_id).unwrap();
+        assert!(
+            first.iter().any(|m| matches!(m, Message::FileTransferChunk(_))),
+            "first accept must start the chunk pump"
+        );
+
+        let second = sender.handle_accept(&transfer_id);
+        assert!(
+            second.is_err(),
+            "a duplicate FileTransferAccept must be rejected unless state is Offered, got {second:?}"
+        );
+
+        // No second pump: the next chunk must continue from the first pump's
+        // offset, not restart or duplicate earlier output.
+        let next = sender.next_chunks(&transfer_id, 4).unwrap_or_default();
+        let offsets: Vec<u64> = next
+            .iter()
+            .filter_map(|m| match m {
+                Message::FileTransferChunk(c) => Some(c.offset),
+                _ => None,
+            })
+            .collect();
+        for offset in &offsets {
+            assert!(
+                *offset >= 4,
+                "duplicate accept must not re-emit earlier chunks, saw offset {offset}"
+            );
+        }
     }
 }
