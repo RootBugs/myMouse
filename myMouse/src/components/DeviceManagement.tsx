@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { isRecord, parseDiscoveredPeers, parseIpcResult } from '../ipc';
 import type { DeviceCapabilities, DiscoveredPeer, TrustedDevice } from '../types';
 
 type Props = {
@@ -43,7 +44,7 @@ export default function DeviceManagement({ devices, onRefresh }: Props) {
   const refreshPeers = useCallback(async () => {
     try {
       const result = await window.mymouse.discoveredPeers();
-      setPeers(result?.peers ?? []);
+      setPeers(parseDiscoveredPeers(isRecord(result) ? result.peers : result));
     } catch {
       // Backend may not be available in tests/dev; keep the list empty.
       setPeers([]);
@@ -70,7 +71,7 @@ export default function DeviceManagement({ devices, onRefresh }: Props) {
     window.mymouse
       .pairingUri(approvePeerId.trim(), approveFingerprint.trim())
       .then((nextUri) => {
-        if (!cancelled) setUri(nextUri);
+        if (!cancelled) setUri(typeof nextUri === 'string' ? nextUri : '');
       })
       .catch(() => {
         if (!cancelled) setUri('');
@@ -97,11 +98,11 @@ export default function DeviceManagement({ devices, onRefresh }: Props) {
       return;
     }
     try {
-      const result = await window.mymouse.pairDiscovered(
+      const result = parseIpcResult(await window.mymouse.pairDiscovered(
         peer.id,
         confirmation.fingerprint.trim(),
         true,
-      );
+      ));
       setPairMessage(result.ok ? `Paired with ${peer.name}.` : (result.error ?? 'Pairing failed.'));
     } catch {
       setPairMessage('Pairing failed.');
@@ -116,12 +117,12 @@ export default function DeviceManagement({ devices, onRefresh }: Props) {
       return;
     }
     try {
-      const result = await window.mymouse.approvePairing(
+      const result = parseIpcResult(await window.mymouse.approvePairing(
         code.trim(),
         approvePeerId.trim(),
         approveFingerprint.trim(),
         true,
-      );
+      ));
       setApproveMessage(result.ok ? 'Pairing approved.' : (result.error ?? 'Approval failed.'));
     } catch {
       setApproveMessage('Approval failed.');
@@ -137,13 +138,13 @@ export default function DeviceManagement({ devices, onRefresh }: Props) {
     const id = device.id ?? device.name;
     const next = { ...(device.capabilities ?? allCapabilities), [key]: value };
     try {
-      const result = await window.mymouse.setDeviceCapabilities(
+      const result = parseIpcResult(await window.mymouse.setDeviceCapabilities(
         id,
         next.input,
         next.clipboard,
         next.files,
         next.screen,
-      );
+      ));
       setDeviceMessage(result.ok ? `Updated ${device.name}.` : (result.error ?? 'Update failed.'));
     } catch {
       setDeviceMessage('Update failed.');
@@ -154,7 +155,7 @@ export default function DeviceManagement({ devices, onRefresh }: Props) {
   const revoke = async (device: TrustedDevice) => {
     const id = device.id ?? device.name;
     try {
-      const result = await window.mymouse.revokeDevice(id);
+      const result = parseIpcResult(await window.mymouse.revokeDevice(id));
       setDeviceMessage(result.ok ? `Revoked ${device.name}.` : (result.error ?? 'Revoke failed.'));
     } catch {
       setDeviceMessage('Revoke failed.');

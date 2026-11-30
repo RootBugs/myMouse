@@ -1,4 +1,10 @@
 import React, { useState } from 'react';
+import {
+  isRecord,
+  parseClipboardSettings,
+  parseFileTransferSettings,
+  parseIpcResult,
+} from '../ipc';
 import type { AppSettings } from '../types';
 
 type Props = {
@@ -16,11 +22,18 @@ export default function Settings({ settings, onChange, onRefresh }: Props) {
   const [localFingerprint, setLocalFingerprint] = useState('');
 
   const showLocalIdentity = async () => {
-    const identity = await window.mymouse.localIdentity();
-    if (identity.ok && identity.fingerprint) {
-      setLocalFingerprint(`${identity.deviceId ?? 'local-pc'}:${identity.listenPort ?? 0} — ${identity.fingerprint}`);
-    } else {
-      setLocalFingerprint(identity.error ?? 'Could not read local identity.');
+    try {
+      const identity = await window.mymouse.localIdentity();
+      if (!isRecord(identity) || identity.ok !== true || typeof identity.fingerprint !== 'string' || identity.fingerprint.length === 0) {
+        const error = isRecord(identity) && typeof identity.error === 'string' ? identity.error : 'Could not read local identity.';
+        setLocalFingerprint(error);
+        return;
+      }
+      const deviceId = typeof identity.deviceId === 'string' && identity.deviceId.length > 0 ? identity.deviceId : 'local-pc';
+      const listenPort = typeof identity.listenPort === 'number' && Number.isFinite(identity.listenPort) ? identity.listenPort : 0;
+      setLocalFingerprint(`${deviceId}:${listenPort} — ${identity.fingerprint}`);
+    } catch {
+      setLocalFingerprint('Could not read local identity.');
     }
   };
 
@@ -29,23 +42,33 @@ export default function Settings({ settings, onChange, onRefresh }: Props) {
       setConnectionMessage('Fingerprint must be 64 hex characters.');
       return;
     }
-    const result = await window.mymouse.connectPeer(peerAddress.trim(), peerId.trim(), fingerprint.trim());
-    setConnectionMessage(result.ok ? 'Connected to pinned peer.' : (result.error ?? 'Connection failed.'));
+    try {
+      const result = parseIpcResult(await window.mymouse.connectPeer(peerAddress.trim(), peerId.trim(), fingerprint.trim()));
+      setConnectionMessage(result.ok ? 'Connected to pinned peer.' : (result.error ?? 'Connection failed.'));
+    } catch {
+      setConnectionMessage('Connection failed.');
+    }
     await onRefresh();
   };
 
   const updateClipboard = async (patch: { enabled?: boolean; mode?: 'global' | 'cursor_scoped' }) => {
-    const result = await window.mymouse.setClipboardSettings(patch);
-    if (result?.settings) {
-      onChange({ ...settings, clipboard: result.settings });
+    try {
+      const result = await window.mymouse.setClipboardSettings(patch);
+      const parsed = isRecord(result) ? parseClipboardSettings(result.settings) : null;
+      if (parsed) onChange({ ...settings, clipboard: parsed });
+    } catch {
+      // Keep current settings; refresh below re-syncs from the backend.
     }
     await onRefresh();
   };
 
   const updateFile = async (patch: { autoAccept?: boolean; saveDir?: string; maxTransferBytes?: number }) => {
-    const result = await window.mymouse.setFileTransferSettings(patch);
-    if (result?.settings) {
-      onChange({ ...settings, file_transfer: result.settings });
+    try {
+      const result = await window.mymouse.setFileTransferSettings(patch);
+      const parsed = isRecord(result) ? parseFileTransferSettings(result.settings) : null;
+      if (parsed) onChange({ ...settings, file_transfer: parsed });
+    } catch {
+      // Keep current settings; refresh below re-syncs from the backend.
     }
     await onRefresh();
   };

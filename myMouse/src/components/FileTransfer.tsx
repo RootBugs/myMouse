@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { parseIpcResult } from '../ipc';
 import type { AppSettings, TransferRecord } from '../types';
 
 type Props = {
@@ -8,6 +9,7 @@ type Props = {
 };
 
 function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -19,11 +21,15 @@ export default function FileTransfer({ transfers, settings, onRefresh }: Props) 
 
   const offerPaths = useCallback(async (paths: string[]) => {
     for (const path of paths) {
-      const result = await window.mymouse.offerFile(path);
-      if (!result.ok) {
-        setMessage(result.error ?? 'Failed to offer file');
-      } else {
-        setMessage(`Offered ${path}`);
+      try {
+        const result = parseIpcResult(await window.mymouse.offerFile(path));
+        if (!result.ok) {
+          setMessage(result.error ?? 'Failed to offer file');
+        } else {
+          setMessage(`Offered ${path}`);
+        }
+      } catch {
+        setMessage('Failed to offer file');
       }
     }
     await onRefresh();
@@ -80,8 +86,8 @@ export default function FileTransfer({ transfers, settings, onRefresh }: Props) 
               <div className="transfer-actions">
                 {t.direction === 'incoming' && t.state === 'offered' && (
                   <>
-                    <button onClick={async () => { await window.mymouse.acceptTransfer(t.transfer_id); await onRefresh(); }}>Accept</button>
-                    <button onClick={async () => { await window.mymouse.rejectTransfer(t.transfer_id, 'rejected by user'); await onRefresh(); }}>Reject</button>
+                    <button onClick={async () => { try { await window.mymouse.acceptTransfer(t.transfer_id); } catch { /* keep UI; refresh re-syncs */ } await onRefresh(); }}>Accept</button>
+                    <button onClick={async () => { try { await window.mymouse.rejectTransfer(t.transfer_id, 'rejected by user'); } catch { /* keep UI; refresh re-syncs */ } await onRefresh(); }}>Reject</button>
                   </>
                 )}
               </div>

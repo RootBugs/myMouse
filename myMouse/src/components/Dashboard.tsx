@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { isRecord, parseIpcResult, type ConnectionState } from '../ipc';
 import type { AppSettings, TransferRecord } from '../types';
 
 type Props = {
-  connected: boolean;
+  connection: ConnectionState;
   devices: Array<{ name: string; id?: string }>;
   transfers: TransferRecord[];
   settings: AppSettings;
@@ -10,15 +11,23 @@ type Props = {
 
 type InputStateMessage = Record<string, unknown> & { notification?: string; enabled?: boolean };
 
-export default function Dashboard({ connected, devices, transfers, settings }: Props) {
+const CONNECTION_LABEL: Record<ConnectionState, string> = {
+  connected: 'Connected',
+  disconnected: 'Disconnected',
+  loading: 'Loading',
+  error: 'Connection error',
+};
+
+export default function Dashboard({ connection, devices, transfers, settings }: Props) {
   const [clipboardText, setClipboardText] = useState('');
   const [clipboardMessage, setClipboardMessage] = useState('');
   const [inputEnabled, setInputEnabled] = useState(true);
   const [inputMessage, setInputMessage] = useState('');
+  const connected = connection === 'connected';
   const recent = transfers.slice(-5).reverse();
 
   useEffect(() => {
-    const unsubscribe = window.mymouse.onNotification?.((message: InputStateMessage) => {
+    const unsubscribe = window.mymouse?.onNotification?.((message: InputStateMessage) => {
       if (message.notification === 'inputState' && typeof message.enabled === 'boolean') {
         setInputEnabled(message.enabled);
       }
@@ -27,27 +36,47 @@ export default function Dashboard({ connected, devices, transfers, settings }: P
   }, []);
 
   const sendClipboard = async () => {
-    const result = await window.mymouse.sendClipboard(clipboardText);
-    setClipboardMessage(result.ok ? 'Sent to peer' : (result.error ?? 'Could not send'));
+    try {
+      const raw = await window.mymouse.sendClipboard(clipboardText);
+      const result = parseIpcResult(raw);
+      setClipboardMessage(result.ok ? 'Sent to peer' : (result.error ?? 'Could not send'));
+    } catch {
+      setClipboardMessage('Could not send');
+    }
   };
 
   const stopInput = async () => {
-    const result = await window.mymouse.stopInput();
-    setInputEnabled(result.enabled);
-    setInputMessage(result.ok ? 'Remote input stopped.' : 'Could not stop remote input.');
+    try {
+      const raw = await window.mymouse.stopInput();
+      const result = parseIpcResult(raw);
+      const enabled = isRecord(raw) && typeof raw.enabled === 'boolean' ? raw.enabled : false;
+      setInputEnabled(result.ok ? enabled : inputEnabled);
+      setInputMessage(result.ok ? 'Remote input stopped.' : 'Could not stop remote input.');
+    } catch {
+      setInputMessage('Could not stop remote input.');
+    }
   };
 
   const resumeInput = async () => {
-    const result = await window.mymouse.resumeInput();
-    setInputEnabled(result.enabled);
-    setInputMessage(result.ok ? 'Remote input resumed.' : 'Could not resume remote input.');
+    try {
+      const raw = await window.mymouse.resumeInput();
+      const result = parseIpcResult(raw);
+      const enabled = isRecord(raw) && typeof raw.enabled === 'boolean' ? raw.enabled : true;
+      setInputEnabled(result.ok ? enabled : inputEnabled);
+      setInputMessage(result.ok ? 'Remote input resumed.' : 'Could not resume remote input.');
+    } catch {
+      setInputMessage('Could not resume remote input.');
+    }
   };
+
   return (
     <section>
       <h1>Dashboard</h1>
       <div className="status-card">
         <span className="status-label">Status</span>
-        <strong>{connected ? 'Connected' : 'Disconnected'}</strong>
+        <strong data-testid="connection-status" data-connection-state={connection}>
+          {CONNECTION_LABEL[connection]}
+        </strong>
       </div>
 
       <h2>Clipboard sync</h2>

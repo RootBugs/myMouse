@@ -70,6 +70,28 @@ describe('DeviceManagement discovered peers', () => {
     await waitFor(() => expect(discoveredPeers).toHaveBeenCalledTimes(2));
   });
 
+  it('ignores malformed discovered-peer payloads without crashing', async () => {
+    mockBridge({ discoveredPeers: async () => ({ ok: true, peers: 'not-a-list' }) });
+    render(<DeviceManagement devices={[]} onRefresh={vi.fn(async () => {})} />);
+    expect(await screen.findByText('No discovered peers yet.')).toBeInTheDocument();
+  });
+
+  it('drops discovered peers missing required fields instead of rendering NaN/blank', async () => {
+    mockBridge({
+      discoveredPeers: async () => ({
+        ok: true,
+        peers: [
+          { id: 'pc-x', name: 'PC-X', address: '192.168.1.30', port: NaN, fingerprint: 'a'.repeat(64) },
+          { id: 'pc-y', name: 'PC-Y', address: '192.168.1.31', port: 24800 },
+          null,
+        ],
+      }),
+    });
+    const { container } = render(<DeviceManagement devices={[]} onRefresh={vi.fn(async () => {})} />);
+    expect(await screen.findByText('No discovered peers yet.')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('NaN');
+  });
+
   it('requires an exact verified fingerprint before pairing a discovered peer', async () => {
     const pairDiscovered = vi.fn(async () => ({ ok: true }));
     mockBridge({
