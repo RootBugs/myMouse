@@ -8,7 +8,6 @@
 ///
 /// This module provides frame helpers and config models so both paths stay
 /// compatible.
-
 use crate::protocol::{decode_message, encode_message, BridgeMessage, BridgeProtocolError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +86,60 @@ pub fn certificate_fingerprint(cert_der: &[u8]) -> String {
         .collect()
 }
 
+/// Constant-time equality for equal-length byte strings. A length mismatch
+/// returns `false`. Never short-circuits on the first differing byte, so
+/// comparisons of pairing codes and certificate fingerprints do not leak a
+/// prefix-match timing signal. Backend `PairSession` parity (C2).
+pub fn constant_time_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Constant-time, case-insensitive equality for lowercase-hex fingerprints.
+/// Both inputs are normalized to lowercase before comparison. A fingerprint
+/// that is not 64 hex characters never matches.
+pub fn fingerprint_eq(a: &str, b: &str) -> bool {
+    if !is_hex_fingerprint(a) || !is_hex_fingerprint(b) {
+        return false;
+    }
+    constant_time_eq(&a.to_ascii_lowercase(), &b.to_ascii_lowercase())
+}
+
+/// Device ids are exact trust-store / pin keys (backend `is_valid_id`):
+/// non-empty, <= 128 bytes, ASCII alphanumeric plus `_` and `-`.
+pub fn is_valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// 64-hex SHA-256 fingerprint (backend `is_hex_fingerprint`); case-insensitive.
+pub fn is_hex_fingerprint(value: &str) -> bool {
+    value.len() == 64 && value.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Build the myMouse v2 `Hello` that MUST be the first frame on a trusted,
+/// mutually-authenticated connection. `version` is `mymouse-protocol`
+/// `PROTOCOL_VERSION` (2); backend rejects any other inner version. C2:
+/// Hello first, on a pinned-TLS socket WITH a pinned client certificate.
+pub fn hello_message(device_id: String, name: String) -> BridgeMessage {
+    BridgeMessage::Hello {
+        version: crate::protocol::protocol_version(),
+        device_id,
+        name,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,7 +147,9 @@ mod tests {
 
     #[test]
     fn frame_round_trip() {
-        let msg = BridgeMessage::PairCode { code: "123456".into() };
+        let msg = BridgeMessage::PairCode {
+            code: "123456".into(),
+        };
         let frame = encode_frame(msg.clone());
         let len = frame_length([frame[0], frame[1], frame[2], frame[3]]);
         assert_eq!(len, frame.len() - 4);
@@ -122,7 +177,9 @@ mod tests {
 
     #[test]
     fn decode_frame_rejects_bad_lengths_and_trailing_bytes() {
-        let good = encode_frame(BridgeMessage::PairCode { code: "123456".into() });
+        let good = encode_frame(BridgeMessage::PairCode {
+            code: "123456".into(),
+        });
         assert!(decode_frame(&good).is_ok());
         assert_eq!(
             decode_frame(&good[..good.len() - 1]).unwrap_err(),
@@ -155,7 +212,10 @@ mod tests {
             .join(":");
         assert_eq!(normalize_fingerprint(hex).as_deref(), Some(hex));
         assert_eq!(normalize_fingerprint(&coloned).as_deref(), Some(hex));
-        assert_eq!(normalize_fingerprint(&hex.to_uppercase()).as_deref(), Some(hex));
+        assert_eq!(
+            normalize_fingerprint(&hex.to_uppercase()).as_deref(),
+            Some(hex)
+        );
         assert_eq!(normalize_fingerprint("zz"), None);
         assert_eq!(normalize_fingerprint(&hex[..62]), None);
     }
@@ -166,5 +226,58 @@ mod tests {
             certificate_fingerprint(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn constant_time_eq_matches_known_vectors() {
+        assert!(constant_time_eq("123456", "123456"));
+        assert!(!constant_time_eq("123456", "123457"));
+        assert!(!constant_time_eq("123456", "12345"));
+        assert!(!constant_time_eq("123456", "1234560"));
+        assert!(!constant_time_eq("", "0"));
+        assert!(constant_time_eq("", ""));
+        let hex = "a".repeat(64);
+        assert!(constant_time_eq(&hex, &hex));
+        assert!(!constant_time_eq(&hex, &"b".repeat(64)));
+    }
+
+    #[test]
+    fn fingerprint_eq_is_case_insensitive_and_validated() {
+        let hex = "0123456789abcdef".repeat(4);
+        assert!(fingerprint_eq(&hex, &hex.to_ascii_uppercase()));
+        assert!(!fingerprint_eq(&hex, &"f".repeat(64)));
+        assert!(!fingerprint_eq(&hex, "zz"));
+        assert!(!fingerprint_eq(&hex[..62], &hex[..62]));
+    }
+
+    #[test]
+    fn id_and_fingerprint_validation_match_backend() {
+        assert!(is_valid_id("dev-1"));
+        assert!(is_valid_id("a".repeat(128).as_str()));
+        assert!(!is_valid_id(""));
+        assert!(!is_valid_id("a".repeat(129).as_str()));
+        assert!(!is_valid_id("bad id"));
+        assert!(!is_valid_id("bad/id"));
+        assert!(is_hex_fingerprint(&"a".repeat(64)));
+        assert!(is_hex_fingerprint(&"A".repeat(64)));
+        assert!(!is_hex_fingerprint(&"a".repeat(63)));
+        assert!(!is_hex_fingerprint(&"g".repeat(64)));
+    }
+
+    #[test]
+    fn hello_message_is_v2_and_first_frame_shape() {
+        match hello_message("dev-1".into(), "Phone".into()) {
+            BridgeMessage::Hello {
+                version,
+                device_id,
+                name,
+            } => {
+                assert_eq!(version, crate::protocol::protocol_version());
+                assert_eq!(version, 2, "myMouse protocol version is v2");
+                assert_eq!(device_id, "dev-1");
+                assert_eq!(name, "Phone");
+            }
+            other => panic!("expected Hello, got {other:?}"),
+        }
     }
 }

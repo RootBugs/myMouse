@@ -11,7 +11,7 @@ FFI-shaped primitives shared with the Android app. The crate reuses
 | Length-prefixed frames | Implemented + host-tested | `u32 BE payload length` + payload; `MAX_FRAME_LEN = 1 MiB`. `encode_frame`, `decode_frame`, `frame_length`, `is_valid_frame_length`. |
 | Golden wire bytes | Implemented + host-tested | `input_event_frame_matches_kotlin_wire_layout` pins the exact bytes that `WireProtocol.kt` must emit. |
 | Pin helpers | Implemented + host-tested | `normalize_fingerprint` (colon/space/case tolerant -> 64 lowercase hex) and `certificate_fingerprint` (SHA-256 of DER end-entity cert), matching the Windows backend. |
-| Pairing code/URI/session | Implemented + host-tested | 6-digit code, `mymouse://pair?code=&id=`, TTL-checked in-memory session. |
+| Pairing code/URI/session | Implemented + host-tested | 6-digit code, `mymouse://pair?code=&id=`, TTL-checked in-memory session. `PairingSession` is aligned with backend `PairSession` (`backend/src/pairing.rs`, read-only): `CODE_TTL` = 300s; `matches` constant-time + unexpired + unconsumed; `bind_peer(peer, client_cert_sha256)` (validated id + 64-hex fp, lowercased, no rebind, rejects consumed/approved/expired); `bound_peer_id` / `bound_fingerprint` / `is_bound_to`; `approve` requires a bound peer + fingerprint; `consume` one-time after approval; no self-grant. See `pairing.rs`. |
 | Trust model | Implemented + host-tested | Capabilities, records, JSON store load/save. |
 | Discovery model | Implemented + host-tested | Shared peer model and service-name parsing; Android NSD runtime lives in platform code, not here. |
 | Pinned TLS socket runtime | **Source-only in Kotlin**, not in this crate | Rust crate has config/fingerprint helpers only; the live TLS socket is `PinnedTlsBridge.kt` (`javax.net.ssl`) in `apps/android`. |
@@ -24,7 +24,7 @@ FFI-shaped primitives shared with the Android app. The crate reuses
 & "$env:USERPROFILE\.cargo\bin\cargo.exe" test --manifest-path myMouse/shared/android-bridge/Cargo.toml
 ```
 
-12 tests pass on the host toolchain (including 4 new frame/fingerprint tests).
+25 tests pass on the host toolchain (protocol/framing/fingerprint + backend-aligned `PairingSession` C1/C2 regression tests).
 Host tests do **not** prove Android runtime behaviour, TLS handshake with a real
 Windows host, or accessibility injection.
 
@@ -38,6 +38,21 @@ Windows host, or accessibility injection.
 - TLS identity: SHA-256 hex of the **DER end-entity certificate only**, compared
   to the pinned value (lowercase, 64 hex digits). No CA chain or DNS name is
   accepted as an alternative trust anchor. SNI `mymouse.local` matches the backend.
+- Mutual TLS (C1): the backend production listener (`bind_pinned`, read-only)
+  requires `client_auth_mandatory` and pins the **client-certificate** SHA-256
+  fingerprint. Android presents a persisted per-device keypair
+  (`X509KeyManager`, `PinnedTlsBridge.kt`); `transport::certificate_fingerprint`
+  computes the SHA-256 DER fingerprint; `transport::fingerprint_eq` /
+  `constant_time_eq` compare in constant time; `transport::is_valid_id` /
+  `transport::is_hex_fingerprint` match backend validation. The device's
+  client-cert fingerprint is registered through host pairing
+  (`pairingUri(peerId, fingerprint)` + `approvePairing(code, peerId, fingerprint, verified=true)`).
+- Hello first (C2): `transport::hello_message(device_id, name)` builds the
+  myMouse **v2 `Hello`** (`PROTOCOL_VERSION` = 2); it MUST be the first frame on
+  a pinned mutual-TLS connection. Then `PairCode` once; require `PairApprove`.
+  `transport::is_valid_id` rejects malformed device ids.
+- No self-grant (C2): `PairingSession` never grants trust; trust/pinning is
+  granted on the host by `approvePairing`, separate from this in-memory state.
 - InputEvent bytes are defined by `InputEventCodec.kt` (MINP/1, 20 bytes). This
   crate deliberately treats them as opaque, exactly like `mymouse-protocol`.
 
