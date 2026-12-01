@@ -518,15 +518,17 @@ async fn handle_request(
                 if !session.matches(code) {
                     return rpc_err(id, "invalid or already used pairing code");
                 }
-                if session.bound_peer_id() != Some(peer_id)
-                    || !session
-                        .bound_fingerprint()
-                        .is_some_and(|bound| bound.eq_ignore_ascii_case(fingerprint))
-                {
+                // C2: peer id + client-cert fingerprint must match the bound
+                // session in constant time (`PairSession::is_bound_to`); no
+                // `eq_ignore_ascii_case` on the fingerprint secret.
+                if !session.is_bound_to(peer_id, fingerprint) {
                     return rpc_err(id, "peer does not match the pairing session");
                 }
                 if let Some(pinned) = st.trust.fingerprint(peer_id) {
-                    if !pinned.eq_ignore_ascii_case(fingerprint) {
+                    if !crate::pairing::constant_time_eq(
+                        &pinned.to_ascii_lowercase(),
+                        &fingerprint.to_ascii_lowercase(),
+                    ) {
                         return rpc_err(id, "peer fingerprint changed; revoke the old device first");
                     }
                 }
