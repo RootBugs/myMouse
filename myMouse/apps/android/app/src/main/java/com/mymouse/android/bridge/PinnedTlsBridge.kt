@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.conscrypt.Conscrypt
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
@@ -23,6 +24,7 @@ import java.security.MessageDigest
 import java.security.Principal
 import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.Security
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
@@ -55,6 +57,21 @@ object Fingerprints {
 
     private fun Char.isAsciiHexDigit(): Boolean =
         this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+}
+
+/**
+ * The host listener accepts TLS 1.3 only. Android's platform stack exposes
+ * TLS 1.3 from API 29, so API 26-28 must use Conscrypt instead.
+ */
+internal object TlsProviderChoice {
+    fun needsConscrypt(sdkInt: Int): Boolean = sdkInt < 29
+
+    fun newContext(): SSLContext {
+        if (!needsConscrypt(Build.VERSION.SDK_INT)) return SSLContext.getInstance("TLS")
+        val provider = Security.getProvider("Conscrypt")
+            ?: Conscrypt.newProvider().also { Security.insertProviderAt(it, 1) }
+        return SSLContext.getInstance("TLS", provider)
+    }
 }
 
 /**
@@ -152,7 +169,7 @@ class PinnedTlsBridge(private val context: Context? = null) : MyMouseBridge {
             // (it is what the host binds in its pairing session).
             deviceClientCertFingerprint()
 
-            val sslContext = SSLContext.getInstance("TLS")
+            val sslContext = TlsProviderChoice.newContext()
             sslContext.init(
                 arrayOf<KeyManager>(keyManager),
                 arrayOf<TrustManager>(PinnedTrustManager(pin)),
@@ -162,6 +179,15 @@ class PinnedTlsBridge(private val context: Context? = null) : MyMouseBridge {
             val socket = sslContext.socketFactory.createSocket(request.host, request.port) as? SSLSocket
                 ?: throw BridgeException("TLS factory did not return an SSLSocket")
             socket.soTimeout = request.timeoutMs.coerceIn(1_000, 120_000).toInt()
+            // The Windows listener is TLS 1.3 only (rustls TLS13); fail loudly
+            // instead of falling back to a weaker protocol on older devices.
+            if ("TLSv1.3" !in socket.enabledProtocols) {
+                if ("TLSv1.3" in socket.supportedProtocols) {
+                    socket.enabledProtocols = arrayOf("TLSv1.3")
+                } else {
+                    throw BridgeException("TLS 1.3 unavailable; the host listener requires it")
+                }
+            }
             val params = socket.sslParameters
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 // Same SNI as the Windows client. Pinning, not DNS/SNI, is the identity.

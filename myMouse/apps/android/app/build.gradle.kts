@@ -61,6 +61,9 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    // Host listener is TLS 1.3 only; platform TLS 1.3 starts at API 29.
+    // Conscrypt supplies TLS 1.3 on minSdk 26-28 without raising minSdk.
+    implementation("org.conscrypt:conscrypt-android:2.5.2")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
     // QR scanning. Requires CameraX + ML Kit at runtime on device/emulator with Play Services.
