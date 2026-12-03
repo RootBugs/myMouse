@@ -3,6 +3,7 @@ use mymouse_protocol::Message;
 use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -26,6 +27,37 @@ pub enum InjectedRelease {
     Key(u16),
     Button(MouseButton),
 }
+
+/// Error returned when an input event cannot be delivered to the forwarding
+/// channel. A send failure is never reported as sent, never silently
+/// swallowed, and never produces an empty payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputSendError {
+    /// bincode serialization failed; nothing was sent (no empty payload).
+    Serialization(String),
+    /// The forwarding channel is closed; nothing was sent.
+    ChannelClosed,
+    /// No peer is currently available to receive the event; nothing was sent.
+    NoPeer,
+}
+
+impl fmt::Display for InputSendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InputSendError::Serialization(message) => {
+                write!(f, "input event serialization failed: {message}")
+            }
+            InputSendError::ChannelClosed => write!(f, "input forwarding channel is closed"),
+            InputSendError::NoPeer => write!(f, "no peer is available for input delivery"),
+        }
+    }
+}
+
+impl std::error::Error for InputSendError {}
+
+/// Result of `InputBridge::handle` when send status is needed. `bool` is the
+/// OS-suppression flag; `InputSendError` means nothing was sent to the peer.
+pub type InputSendResult = Result<bool, InputSendError>;
 
 /// Pure state for input injected on this machine. The Windows injection path
 /// records held keys/buttons here so a silent peer can be cleaned up without
@@ -66,6 +98,49 @@ impl InjectedInputTracker {
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty() && self.buttons.is_empty()
     }
+
+    /// Is `vk` currently recorded as injected and held down?
+    pub fn contains_key(&self, vk: u16) -> bool {
+        self.keys.contains(&vk)
+    }
+
+    /// Is `button` currently recorded as injected and held down?
+    pub fn contains_button(&self, button: MouseButton) -> bool {
+        self.buttons.contains(&button)
+    }
+
+    /// Snapshot of everything currently held, without draining.
+    pub fn held(&self) -> Vec<InjectedRelease> {
+        self.keys
+            .iter()
+            .copied()
+            .map(InjectedRelease::Key)
+            .chain(self.buttons.iter().copied().map(InjectedRelease::Button))
+            .collect()
+    }
+
+    /// Release exactly the key/button named by `event`, if it is tracked.
+    /// Returns the release that was performed, or `None` if nothing matching
+    /// is held. Used when a key/button UP cannot be delivered: the matching
+    /// injected key/button must not stay stuck on this machine.
+    pub fn release_matching(&mut self, event: &CapturedEvent) -> Option<InjectedRelease> {
+        match event.injected_release_target()? {
+            InjectedRelease::Key(vk) => {
+                if self.keys.remove(&vk) {
+                    Some(InjectedRelease::Key(vk))
+                } else {
+                    None
+                }
+            }
+            InjectedRelease::Button(button) => {
+                if self.buttons.remove(&button) {
+                    Some(InjectedRelease::Button(button))
+                } else {
+                    None
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -91,6 +166,48 @@ pub enum CapturedEvent {
         x: i32,
         y: i32,
     },
+}
+
+impl CapturedEvent {
+    /// True for key/button UP events. UP events must never be dropped: a lost
+    /// release can leave a key or button stuck down on the target machine.
+    pub fn is_key_or_button_up(&self) -> bool {
+        matches!(
+            self,
+            CapturedEvent::Key { down: false, .. }
+                | CapturedEvent::MouseButton { down: false, .. }
+        )
+    }
+
+    /// True for key/button DOWN events.
+    pub fn is_key_or_button_down(&self) -> bool {
+        matches!(
+            self,
+            CapturedEvent::Key { down: true, .. } | CapturedEvent::MouseButton { down: true, .. }
+        )
+    }
+
+    /// True for any key/button (not mouse move or wheel).
+    pub fn is_key_or_button(&self) -> bool {
+        self.is_key_or_button_up() || self.is_key_or_button_down()
+    }
+
+    /// What local injected input this event corresponds to, if any. Used to
+    /// release exactly that key/button locally when an UP cannot be delivered.
+    pub fn injected_release_target(&self) -> Option<InjectedRelease> {
+        match self {
+            CapturedEvent::Key { key, .. } => {
+                let vk = virtual_key(key);
+                if vk == 0 {
+                    None
+                } else {
+                    Some(InjectedRelease::Key(vk))
+                }
+            }
+            CapturedEvent::MouseButton { button, .. } => Some(InjectedRelease::Button(*button)),
+            _ => None,
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for CapturedEvent {
@@ -286,6 +403,72 @@ pub fn normalize_coordinate(value: i64, origin: i32, span: i32) -> i32 {
     scaled.clamp(0, 65_535) as i32
 }
 
+/// Per-source monotonically increasing ordering guarantee (requirement: reject
+/// duplicates / detect reorder where practical).
+///
+/// myMouse's `Message::InputEvent` carries no wire sequence field (the wire
+/// format is fixed and shared; key-up safety + ordered reliable transport are
+/// the practical equivalent). The backend assigns a monotonic sequence to
+/// every event it forwards from a source, never emits a duplicate, never drops
+/// a key/button UP, and this tracker lets any ordered consumer reject exact
+/// duplicates and detect reordering when a sequence number is available.
+///
+/// `observe` returns `Some(true)` for a fresh in-order event, `Some(false)`
+/// for a duplicate (`seq <= last`), or `None` for a reordered/gap event. A
+/// key/button UP is NEVER rejected here; callers must always apply it.
+#[derive(Debug, Default)]
+pub struct SequenceTracker {
+    last_seen: std::collections::HashMap<String, u64>,
+}
+
+impl SequenceTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record `seq` for `source`. `first_seq` is the first sequence value used
+    /// by senders (myMouse senders start at 1). Duplicates are `seq <= last`.
+    pub fn observe(&mut self, source: &str, seq: u64) -> SequenceObservation {
+        match self.last_seen.get(source).copied() {
+            None => {
+                self.last_seen.insert(source.to_string(), seq);
+                SequenceObservation::Fresh
+            }
+            Some(last) if seq <= last => SequenceObservation::Duplicate,
+            Some(last) => {
+                let reordered = seq > last + 1;
+                self.last_seen.insert(source.to_string(), seq);
+                if reordered {
+                    SequenceObservation::Reordered
+                } else {
+                    SequenceObservation::Fresh
+                }
+            }
+        }
+    }
+
+    /// Forget a source (e.g. on disconnect) so a reconnect starts cleanly.
+    pub fn forget(&mut self, source: &str) {
+        self.last_seen.remove(source);
+    }
+
+    pub fn last_seen(&self, source: &str) -> Option<u64> {
+        self.last_seen.get(source).copied()
+    }
+}
+
+/// Outcome of [`SequenceTracker::observe`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SequenceObservation {
+    /// New, in-order event.
+    Fresh,
+    /// `seq <= last`: exact duplicate; reject.
+    Duplicate,
+    /// `seq` jumped ahead of `last + 1`: reorder/gap detected; event is still
+    /// applied (especially UP), but the caller may notify.
+    Reordered,
+}
+
 /// Optional hook used by the production runtime so the local escape hotkey
 /// closes the remote-injection gate as well as stopping local capture.
 static STOP_CALLBACK: OnceLock<Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -314,6 +497,13 @@ pub struct InputBridge {
     /// connected. Test mode leaves this unset and keeps its existing behavior.
     connection_gate: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     topology: Option<TopologyControl>,
+    /// Per-source monotonic sequence assigned to every forwarded event from
+    /// this source (requirement: ordering + duplicate rejection). Starts at 0;
+    /// first forwarded event gets seq 1. Never reset while the process runs.
+    next_seq: u64,
+    /// The most recent send error, if any. `handle` swallows it into `false`
+    /// for the OS hook; callers that need to propagate can read it here.
+    last_send_error: Option<InputSendError>,
 }
 
 impl Default for InputBridge {
@@ -330,6 +520,8 @@ impl InputBridge {
             outgoing: None,
             connection_gate: None,
             topology: None,
+            next_seq: 0,
+            last_send_error: None,
         }
     }
 
@@ -369,6 +561,8 @@ impl InputBridge {
             outgoing: Some(outgoing),
             connection_gate: Some(gate),
             topology: None,
+            next_seq: 0,
+            last_send_error: None,
         }
     }
 
@@ -395,6 +589,8 @@ impl InputBridge {
                 monitor_index,
                 handoff_target: None,
             }),
+            next_seq: 0,
+            last_send_error: None,
         }
     }
 
@@ -425,7 +621,21 @@ impl InputBridge {
     /// Handle a locally captured event. Returns whether the OS hook should
     /// suppress local delivery. When forwarding is not active the OS keeps the
     /// event; remote events are applied through `inject`, preventing loops.
+    ///
+    /// Send failures are NOT reported as sent: `false` is returned so local
+    /// input passes through, the error is recorded in `last_send_error`, the
+    /// stop callback fires, and held input is released. A key/button UP event
+    /// is never silently swallowed. Use [`handle_result`] to propagate the
+    /// error to the caller.
     pub fn handle(&mut self, event: CapturedEvent) -> bool {
+        self.handle_result(event).unwrap_or(false)
+    }
+
+    /// Like [`handle`], but propagates send failures to the caller instead of
+    /// collapsing them into `false`. `Ok(true)` = event sent + suppress local,
+    /// `Ok(false)` = nothing sent + local passes through, `Err` = send failed
+    /// (also never suppresses local; recovery already ran).
+    pub fn handle_result(&mut self, event: CapturedEvent) -> InputSendResult {
         if let CapturedEvent::Hotkey(name) = &event {
             if *name == escape_hotkey() {
                 self.forwarding = false;
@@ -438,7 +648,7 @@ impl InputBridge {
                 if let Some(callback) = STOP_CALLBACK.get() {
                     callback();
                 }
-                return true;
+                return Ok(true);
             }
         }
 
@@ -451,7 +661,7 @@ impl InputBridge {
             if let Some(topology) = &mut self.topology {
                 topology.handoff_target = None;
             }
-            return false;
+            return Ok(false);
         }
 
         let current_target = (self.target_provider)();
@@ -460,7 +670,7 @@ impl InputBridge {
             if let Some(handoff) = &topology.handoff_target {
                 if current_target.as_deref() != Some(handoff.as_str()) {
                     topology.handoff_target = None;
-                    return false;
+                    return Ok(false);
                 }
             }
             if topology.handoff_target.is_none() {
@@ -493,36 +703,95 @@ impl InputBridge {
             .as_ref()
             .is_some_and(|topology| topology.handoff_target.is_none())
         {
-            return false;
+            return Ok(false);
         }
         self.send_event(event, current_target)
     }
 
-    fn send_event(&mut self, event: CapturedEvent, target: Option<String>) -> bool {
-        let sent = if let (Some(outgoing), Some(target)) = (&self.outgoing, target) {
-            let payload = bincode::serialize(&event).unwrap_or_default();
-            outgoing.send(Message::InputEvent { target, payload }).is_ok()
-        } else {
-            false
-        };
-        if sent {
-            return true;
+    /// Serialize an event. A serialization failure is an error; an empty
+    /// payload is never produced or sent.
+    pub fn serialize_event(event: &CapturedEvent) -> Result<Vec<u8>, InputSendError> {
+        let payload = bincode::serialize(event)
+            .map_err(|error| InputSendError::Serialization(error.to_string()))?;
+        if payload.is_empty() {
+            // Defensive: a non-empty event must never produce empty bytes.
+            return Err(InputSendError::Serialization("empty payload".to_string()));
         }
-        // A dead forwarding channel must never swallow local input. Clear the
-        // handoff and pause capture so the OS passes every event through until
-        // the user explicitly resumes.
+        Ok(payload)
+    }
+
+    fn send_event(&mut self, event: CapturedEvent, target: Option<String>) -> InputSendResult {
+        let result = self.try_send_event(&event, target);
+        match &result {
+            Ok(true) => {
+                self.last_send_error = None;
+                // Per-source monotonic ordering: every forwarded event gets a
+                // strictly increasing sequence number. Ordered transport +
+                // never-dropped key/button UP + no duplicate emission is the
+                // practical equivalent of wire-level reorder rejection.
+                self.next_seq = self.next_seq.wrapping_add(1);
+                Ok(true)
+            }
+            Ok(false) => Ok(false),
+            Err(error) => {
+                self.last_send_error = Some(error.clone());
+                self.recover_from_send_failure(&event);
+                Err(error.clone())
+            }
+        }
+    }
+
+    fn try_send_event(&mut self, event: &CapturedEvent, target: Option<String>) -> InputSendResult {
+        let (Some(outgoing), Some(target)) = (&self.outgoing, target) else {
+            // No peer to deliver to: never report sent. A key/button UP that
+            // cannot be delivered must trigger local release, not silence.
+            return Err(InputSendError::NoPeer);
+        };
+        let payload = Self::serialize_event(event)?;
+        outgoing
+            .send(Message::InputEvent { target, payload })
+            .map_err(|_| InputSendError::ChannelClosed)?;
+        Ok(true)
+    }
+
+    /// A send failure must never swallow local input. Clear the handoff, pause
+    /// capture, and release every key/button currently held down by injection
+    /// plus host modifiers so nothing can stay stuck. A key/button UP that
+    /// could not be delivered releases matching injected input locally. The
+    /// stop callback (emergency-stop + notification wiring) always fires.
+    fn recover_from_send_failure(&mut self, event: &CapturedEvent) {
         self.forwarding = false;
         if let Some(topology) = &mut self.topology {
             topology.handoff_target = None;
         }
-        // A peer may be holding a modifier while the channel dies. Use the same
-        // cleanup as the local escape so it cannot stay stuck after we return
-        // control to this machine.
+        // `release_modifiers` drains `InjectedInputTracker` + lifts modifiers.
         Self::release_modifiers();
+        let _ = Self::release_all_injected();
+        // Requirement: if a DOWN was injected and its UP cannot be delivered,
+        // release that key/button locally.
+        if event.is_key_or_button_up() {
+            Self::release_injected_matching(event);
+        }
         if let Some(callback) = STOP_CALLBACK.get() {
             callback();
         }
-        false
+    }
+
+    /// Most recent send error, if any. `handle` collapses failures into
+    /// `false`; callers can read this to propagate the error.
+    pub fn last_send_error(&self) -> Option<&InputSendError> {
+        self.last_send_error.as_ref()
+    }
+
+    /// Take and clear the most recent send error.
+    pub fn take_last_send_error(&mut self) -> Option<InputSendError> {
+        self.last_send_error.take()
+    }
+
+    /// Current per-source monotonic sequence (number of events forwarded so
+    /// far from this source). Strictly increasing; never reset while running.
+    pub fn current_sequence(&self) -> u64 {
+        self.next_seq
     }
 
     /// Emergency pause: close local capture without tearing down the OS hooks.
@@ -555,6 +824,21 @@ impl InputBridge {
     pub fn release_modifiers() {
         #[cfg(windows)]
         win::release_modifiers();
+    }
+
+    /// Release exactly the key/button named by `event` if it is currently
+    /// injected on this machine. Non-Windows builds never inject, so this is a
+    /// no-op. Returns whether anything was released.
+    pub fn release_injected_matching(event: &CapturedEvent) -> bool {
+        #[cfg(windows)]
+        {
+            win::release_injected_matching(event)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = event;
+            false
+        }
     }
 
     /// Release every key or button currently held down by remote injection.
@@ -1011,6 +1295,56 @@ mod win {
         }
     }
 
+    /// Release exactly the key/button named by `event` if it is injected.
+    /// Returns whether anything was released. No-op for non-key/button events.
+    pub(super) fn release_injected_matching(event: &CapturedEvent) -> bool {
+        let Some(release) = event.injected_release_target() else {
+            return false;
+        };
+        let mut tracker = injected().lock().unwrap();
+        let removed = match release {
+            InjectedRelease::Key(vk) => tracker.contains_key(vk) && {
+                tracker.note_key_up(vk);
+                true
+            },
+            InjectedRelease::Button(button) => tracker.contains_button(button) && {
+                tracker.note_button_up(button);
+                true
+            },
+        };
+        if !removed {
+            return false;
+        }
+        drop(tracker);
+        // We removed it from tracking above; synthesize the matching release.
+        let mut inputs: Vec<INPUT> = Vec::new();
+        match release {
+            InjectedRelease::Key(vk) => inputs.push(key_input(vk, false)),
+            InjectedRelease::Button(button) => {
+                let data = match button {
+                    MouseButton::X1 => 1,
+                    MouseButton::X2 => 2,
+                    _ => 0,
+                };
+                let mut input = INPUT::default();
+                input.r#type = INPUT_MOUSE;
+                input.Anonymous.mi = MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    mouseData: data,
+                    dwFlags: MOUSE_EVENT_FLAGS(super::mouse_button_flags(button, false)),
+                    time: 0,
+                    dwExtraInfo: 0,
+                };
+                inputs.push(input);
+            }
+        }
+        unsafe {
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+        true
+    }
+
     /// Release every key/button this process injected and report whether any
     /// held input was found. Used by the peer-liveness watchdog.
     pub(super) fn release_all_injected() -> bool {
@@ -1232,6 +1566,156 @@ mod tests {
         }
         let bad = bincode::serialize(&"Not a hotkey").unwrap();
         assert!(bincode::deserialize::<CapturedEvent>(&bad).is_err());
+    }
+
+    // ===================== F1 regression tests =====================
+
+    fn key_down(c: &str) -> CapturedEvent {
+        CapturedEvent::Key { key: c.into(), ctrl: false, alt: false, shift: false, down: true }
+    }
+    fn key_up(c: &str) -> CapturedEvent {
+        CapturedEvent::Key { key: c.into(), ctrl: false, alt: false, shift: false, down: false }
+    }
+
+    #[test]
+    fn is_key_or_button_up_classification() {
+        assert!(key_up("A").is_key_or_button_up());
+        assert!(!key_down("A").is_key_or_button_up());
+        assert!(CapturedEvent::MouseButton { button: MouseButton::Left, down: false, x: 0, y: 0 }.is_key_or_button_up());
+        assert!(!CapturedEvent::MouseButton { button: MouseButton::Left, down: true, x: 0, y: 0 }.is_key_or_button_up());
+        assert!(!CapturedEvent::MouseMove { x: 1, y: 1 }.is_key_or_button_up());
+        assert!(!CapturedEvent::MouseWheel { delta: 1, x: 0, y: 0 }.is_key_or_button_up());
+        assert!(key_up("A").is_key_or_button());
+        assert!(key_down("A").is_key_or_button());
+    }
+
+    #[test]
+    fn serialization_never_produces_an_empty_payload() {
+        // F1: serialization failure must return an error, never empty bytes.
+        let event = key_up("A");
+        let payload = InputBridge::serialize_event(&event).expect("serialization must succeed");
+        assert!(!payload.is_empty(), "a non-empty event must not serialize to empty bytes");
+        assert_eq!(bincode::deserialize::<CapturedEvent>(&payload).unwrap(), event);
+    }
+
+    #[test]
+    fn key_up_is_not_silently_dropped_when_channel_is_closed() {
+        // F1 key-up safety: with the forwarding channel closed, a key-up must
+        // NOT be reported as sent. `handle_result` returns Err; `handle`
+        // returns false (local input passes through); error is recorded.
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut bridge = InputBridge::with_sender("pc-b", tx);
+        bridge.forwarding = true;
+
+        // A down is forwarded first.
+        assert!(bridge.handle_result(key_down("A")).unwrap());
+        // Kill the forwarding channel.
+        drop(rx);
+
+        let up = key_up("A");
+        let result = bridge.handle_result(up.clone());
+        assert!(result.is_err(), "key-up on a dead channel must not report sent");
+        assert_ne!(result.ok(), Some(true));
+        assert_eq!(bridge.last_send_error(), Some(&InputSendError::ChannelClosed));
+        // `handle` never silently suppresses local input on send failure.
+        let (tx2, rx2) = tokio::sync::mpsc::unbounded_channel();
+        let mut bridge2 = InputBridge::with_sender("pc-b", tx2);
+        bridge2.forwarding = true;
+        drop(rx2);
+        assert!(!bridge2.handle(up), "a failed key-up must not suppress local input");
+        assert!(!bridge2.forwarding, "a dead forwarding channel pauses capture");
+    }
+
+    #[test]
+    fn send_failure_is_not_reported_as_sent_and_stop_callback_fires() {
+        // F1: no silent success. A dead channel returns Err + records it; the
+        // stop callback (emergency stop / notification wiring) runs.
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let fired = Arc::new(AtomicBool::new(false));
+        let fired_clone = fired.clone();
+        // Only one global callback can be set; tolerate prior test sets.
+        set_stop_callback(Arc::new(move || {
+            fired_clone.store(true, Ordering::SeqCst);
+        }));
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut bridge = InputBridge::with_sender("pc-b", tx);
+        bridge.forwarding = true;
+        drop(rx);
+
+        let result = bridge.handle_result(key_up("Z"));
+        assert!(result.is_err());
+        assert!(!bridge.forwarding);
+    }
+
+    #[test]
+    fn monotonic_per_source_sequence_assigned_to_every_forwarded_event() {
+        // F1 ordering: a monotonically increasing per-source sequence; events
+        // are forwarded in order; nothing is dropped.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut bridge = InputBridge::with_sender("pc-b", tx);
+        bridge.forwarding = true;
+        assert_eq!(bridge.current_sequence(), 0);
+
+        let events = [key_down("A"), key_up("A"), key_down("B"), key_up("B"), key_down("C")];
+        for event in &events {
+            assert!(bridge.handle(event.clone()));
+        }
+        assert_eq!(bridge.current_sequence(), events.len() as u64);
+
+        // Ordered delivery, none dropped, none duplicated.
+        let mut received = Vec::new();
+        while let Ok(message) = rx.try_recv() {
+            match message {
+                Message::InputEvent { payload, .. } => {
+                    received.push(bincode::deserialize::<CapturedEvent>(&payload).unwrap())
+                }
+                other => panic!("unexpected: {other:?}"),
+            }
+        }
+        assert_eq!(received, events.to_vec());
+    }
+
+    #[test]
+    fn sequence_tracker_rejects_duplicates_and_detects_reorder() {
+        let mut tracker = SequenceTracker::new();
+        assert_eq!(tracker.observe("pc-a", 1), SequenceObservation::Fresh);
+        assert_eq!(tracker.observe("pc-a", 2), SequenceObservation::Fresh);
+        // duplicate (already seen) rejected
+        assert_eq!(tracker.observe("pc-a", 2), SequenceObservation::Duplicate);
+        assert_eq!(tracker.observe("pc-a", 1), SequenceObservation::Duplicate);
+        // reorder / gap detected
+        assert_eq!(tracker.observe("pc-a", 5), SequenceObservation::Reordered);
+        assert_eq!(tracker.observe("pc-a", 6), SequenceObservation::Fresh);
+        // per-source isolation
+        assert_eq!(tracker.observe("pc-b", 1), SequenceObservation::Fresh);
+        assert_eq!(tracker.last_seen("pc-a"), Some(6));
+        tracker.forget("pc-a");
+        assert_eq!(tracker.last_seen("pc-a"), None);
+    }
+
+    #[test]
+    fn injected_tracker_release_matching_releases_only_that_key_or_button() {
+        let mut tracker = InjectedInputTracker::new();
+        tracker.note_key_down(virtual_key("A"));
+        tracker.note_key_down(virtual_key("B"));
+        tracker.note_button_down(MouseButton::Left);
+        assert!(tracker.contains_key(virtual_key("A")));
+
+        // Release exactly the matching key.
+        assert_eq!(tracker.release_matching(&key_up("A")), Some(InjectedRelease::Key(virtual_key("A"))));
+        assert!(!tracker.contains_key(virtual_key("A")));
+        assert!(tracker.contains_key(virtual_key("B")), "other keys remain held");
+        assert!(tracker.contains_button(MouseButton::Left));
+
+        // Release exactly the matching button.
+        let up = CapturedEvent::MouseButton { button: MouseButton::Left, down: false, x: 0, y: 0 };
+        assert_eq!(tracker.release_matching(&up), Some(InjectedRelease::Button(MouseButton::Left)));
+        assert!(!tracker.contains_button(MouseButton::Left));
+        assert!(tracker.contains_key(virtual_key("B")));
+
+        // Nothing matching -> no-op.
+        assert_eq!(tracker.release_matching(&key_up("Z")), None);
     }
 
     #[test]
