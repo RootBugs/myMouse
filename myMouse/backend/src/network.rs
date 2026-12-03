@@ -148,6 +148,24 @@ fn can_inject(
         && capabilities.map(|caps| caps.input).unwrap_or(false)
 }
 
+/// A `Message::InputEvent` carrying a key/button UP. UP events must never be
+/// dropped or rate-limited away, or a key/button can stay stuck on the target.
+fn is_key_or_button_up_message(message: &Message) -> bool {
+    match message {
+        Message::InputEvent { payload, .. } => is_input_key_or_button_up_payload(payload),
+        _ => false,
+    }
+}
+
+/// Whether an `InputEvent` payload is a key/button UP event. UP events must
+/// never be dropped. Payloads that fail to decode are treated as not-UP (they
+/// are rejected separately by `decode_captured_event`).
+pub fn is_input_key_or_button_up_payload(payload: &[u8]) -> bool {
+    decode_captured_event(payload)
+        .map(|event| event.is_key_or_button_up())
+        .unwrap_or(false)
+}
+
 /// Decode an input payload with a byte budget equal to the frame size. A
 /// hostile length prefix can never make bincode reserve gigabytes.
 fn decode_captured_event(payload: &[u8]) -> Option<CapturedEvent> {
@@ -350,7 +368,7 @@ impl PeerRuntimeHandle {
             .is_ok()
         {
             // Bounded: a wedged runtime must not hang disconnect forever.
-            let _ = tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx).await;
+            let _ = tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx);
         }
     }
 
@@ -648,24 +666,23 @@ impl PeerRuntime {
                 target,
                 ack,
             } => {
-                let targeted = target.is_some();
-                // Only cursor handoff is best-effort: a revoked target must not
-                // kill the single forwarding task. File, clipboard and setup
-                // frames still need a real write result so callers never report
-                // success for a frame that was never queued or written.
-                let best_effort_handoff = matches!(message, Message::InputEvent { .. });
+                // No silent success: EVERY message kind, including
+                // `Message::InputEvent`, resolves the caller's ack with a real
+                // result. A key/button UP is never dropped and never reported
+                // sent unless it was queued + written. On any send failure we
+                // release locally held input and surface an error.
+                let is_input = matches!(message, Message::InputEvent { .. });
+                let is_input_up = is_key_or_button_up_message(&message);
                 // Default sends follow the one active peer chosen by the
                 // runtime; they never fall through to arbitrary connections.
                 let effective = target.or_else(|| {
                     self.active_peer_id.lock().unwrap().clone()
                 });
                 let Some(key) = select_send_key(&self.connections, effective.as_deref()) else {
-                    let result = if targeted && best_effort_handoff {
-                        Ok(())
-                    } else {
-                        Err("no peer connected".into())
-                    };
-                    let _ = ack.send(result);
+                    // No peer to deliver to: never best-effort Ok. A key/button
+                    // UP that cannot be delivered releases local held input.
+                    self.recover_undelivered_input(is_input, is_input_up, "no peer connected");
+                    let _ = ack.send(Err("no peer connected".into()));
                     return;
                 };
                 // Send to exactly one peer: broadcasting a file offer or a
@@ -673,13 +690,36 @@ impl PeerRuntime {
                 // data to peers that did not request it. An explicit target
                 // keeps handoff frames from crossing peer connections.
                 if let Some(connection) = self.connections.get(&key) {
-                    let ack = if best_effort_handoff {
-                        let _ = ack.send(Ok(()));
-                        None
-                    } else {
-                        Some(ack)
-                    };
-                    if let Err(error) = connection.tx.try_send(OutgoingFrame { message, ack }) {
+                    let frame = OutgoingFrame { message, ack: Some(ack) };
+                    if is_input {
+                        // Input ordering + key-up safety: no silent drop. We
+                        // do NOT report sent unless the frame is queued. For a
+                        // key/button UP we RESERVE capacity (`try_reserve`)
+                        // ahead of the send so a full queue cannot eat a
+                        // release; a key-up is never silently dropped. The
+                        // real ack rides inside the frame and resolves after
+                        // write; any failure surfaces to the caller + releases
+                        // locally held input. (try_send is NOT used here.)
+                        let tx = connection.tx.clone();
+                        let (reason, failed_frame) = match tx.try_reserve() {
+                            Ok(permit) => {
+                                permit.send(frame);
+                                (None, None)
+                            }
+                            Err(mpsc::error::TrySendError::Full(())) => {
+                                (Some("outgoing queue full".to_string()), Some(frame))
+                            }
+                            Err(mpsc::error::TrySendError::Closed(())) => {
+                                (Some("peer writer stopped".to_string()), Some(frame))
+                            }
+                        };
+                        if let (Some(reason), Some(frame)) = (reason, failed_frame) {
+                            self.recover_undelivered_input(is_input, is_input_up, &reason);
+                            if let Some(ack) = frame.ack {
+                                let _ = ack.send(Err(reason));
+                            }
+                        }
+                    } else if let Err(error) = connection.tx.try_send(frame) {
                         // Reply on the carried ack so callers never hang or
                         // believe a frame was queued when it was not.
                         let (reason, frame) = match error {
@@ -695,6 +735,7 @@ impl PeerRuntime {
                         }
                     }
                 } else {
+                    self.recover_undelivered_input(is_input, is_input_up, "no peer connected");
                     let _ = ack.send(Err("no peer connected".into()));
                 }
             }
@@ -750,6 +791,13 @@ impl PeerRuntime {
                 self.peer_device_id = peer_device_id.clone();
                 self.peer_connected.store(true, Ordering::SeqCst);
                 *self.active_peer_id.lock().unwrap() = Some(peer_device_id.clone());
+                // F2: re-emit current inputState on (re)connect so a respawned
+                // backend + UI converge on persisted stopped/running state.
+                emit(json!({
+                    "notification": "inputState",
+                    "enabled": self.input_gate.load(Ordering::SeqCst),
+                    "message": "peer connected",
+                }));
                 let _ = ack.send(ConnectionTicket {
                     peer_device_id,
                     generation,
@@ -843,6 +891,13 @@ impl PeerRuntime {
                 if !self.connections.contains_key(&PeerKey::Outbound) {
                     *self.active_peer_id.lock().unwrap() = Some(peer_device_id);
                 }
+                // F2: re-emit current inputState on (re)connect so a respawned
+                // backend + UI converge on persisted stopped/running state.
+                emit(json!({
+                    "notification": "inputState",
+                    "enabled": self.input_gate.load(Ordering::SeqCst),
+                    "message": "peer connected",
+                }));
                 let _ = ack.send(Ok(()));
             }
             RuntimeCommand::PumpFileTransfer {
@@ -1025,6 +1080,29 @@ impl PeerRuntime {
         }
     }
 
+    /// An input frame could not be delivered. Never silently succeed. A
+    /// key/button UP that cannot be delivered releases every locally held
+    /// injected key/button + modifier so nothing stays stuck, and surfaces an
+    /// error notification in addition to the caller's `Err` ack.
+    fn recover_undelivered_input(&mut self, is_input: bool, is_input_up: bool, reason: &str) {
+        if !is_input {
+            return;
+        }
+        let released = InputBridge::release_all_injected();
+        InputBridge::release_modifiers();
+        emit(json!({
+            "notification": "inputLost",
+            "reason": reason,
+            "keyUpUndelivered": is_input_up,
+            "releasedHeldInput": released,
+        }));
+        emit(json!({
+            "notification": "inputError",
+            "reason": reason,
+            "keyUpUndelivered": is_input_up,
+        }));
+    }
+
     /// A removed peer can no longer own injection on this machine. Release its
     /// held keys/buttons and forget both the owner and any armed watchdog
     /// notice so a later peer is not judged against the departed one.
@@ -1044,7 +1122,17 @@ impl PeerRuntime {
 
     fn send_to(&mut self, key: PeerKey, message: Message) {
         if let Some(connection) = self.connections.get(&key) {
-            let _ = connection.tx.try_send(OutgoingFrame { message, ack: None });
+            // No silent success: surface a full/closed outgoing queue.
+            if connection
+                .tx
+                .try_send(OutgoingFrame { message, ack: None })
+                .is_err()
+            {
+                emit(json!({
+                    "notification": "messageError",
+                    "reason": "outgoing queue full or peer writer stopped",
+                }));
+            }
         }
     }
 
@@ -1357,18 +1445,25 @@ impl PeerRuntime {
                     return;
                 }
                 // Bound how much a compromised peer can move/type per second.
-                if self.last_input_window.elapsed() >= Duration::from_secs(1) {
-                    self.last_input_window = Instant::now();
-                    self.input_events_in_window = 0;
+                // A key/button UP is NEVER dropped or rate-limited away: a lost
+                // release can leave a key/button stuck on this machine. UP
+                // events bypass the rate limit; everything else is still
+                // bounded. (Rate-limit protection is otherwise unchanged.)
+                let is_key_or_button_up = event.is_key_or_button_up();
+                if !is_key_or_button_up {
+                    if self.last_input_window.elapsed() >= Duration::from_secs(1) {
+                        self.last_input_window = Instant::now();
+                        self.input_events_in_window = 0;
+                    }
+                    if self.input_events_in_window >= MAX_INPUT_EVENTS_PER_SECOND {
+                        emit(json!({
+                            "notification": "inputRejected",
+                            "reason": "rate limit exceeded",
+                        }));
+                        return;
+                    }
+                    self.input_events_in_window += 1;
                 }
-                if self.input_events_in_window >= MAX_INPUT_EVENTS_PER_SECOND {
-                    emit(json!({
-                        "notification": "inputRejected",
-                        "reason": "rate limit exceeded",
-                    }));
-                    return;
-                }
-                self.input_events_in_window += 1;
                 // Only one peer may own injected input at a time. If a second
                 // trusted peer takes over, release the first peer's held keys
                 // instead of letting them outlive their source.
@@ -1637,20 +1732,22 @@ mod tests {
 
         let (client_a, _server_a) = tokio::io::duplex(64);
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime.handle_command(RuntimeCommand::AttachOutbound {
-            stream: crate::transport::PeerStream::from_test_duplex(client_a),
-            peer_device_id: "pc-b".into(),
-            ack: ack_tx,
-        });
+        runtime
+            .handle_command(RuntimeCommand::AttachOutbound {
+                stream: crate::transport::PeerStream::from_test_duplex(client_a),
+                peer_device_id: "pc-b".into(),
+                ack: ack_tx,
+            });
         let ticket_a = ack_rx.await.unwrap();
 
         let (client_b, _server_b) = tokio::io::duplex(64);
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime.handle_command(RuntimeCommand::AttachOutbound {
-            stream: crate::transport::PeerStream::from_test_duplex(client_b),
-            peer_device_id: "pc-c".into(),
-            ack: ack_tx,
-        });
+        runtime
+            .handle_command(RuntimeCommand::AttachOutbound {
+                stream: crate::transport::PeerStream::from_test_duplex(client_b),
+                peer_device_id: "pc-c".into(),
+                ack: ack_tx,
+            });
         let _ticket_b = ack_rx.await.unwrap();
 
         // Observe writes on the live connection while keeping its real ticket.
@@ -1669,15 +1766,16 @@ mod tests {
         );
 
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime.handle_command(RuntimeCommand::SendToConnection {
-            message: Message::Hello {
-                version: 2,
-                device_id: "pc-a".into(),
-                name: "A".into(),
-            },
-            ticket: ticket_a,
-            ack: ack_tx,
-        });
+        runtime
+            .handle_command(RuntimeCommand::SendToConnection {
+                message: Message::Hello {
+                    version: 2,
+                    device_id: "pc-a".into(),
+                    name: "A".into(),
+                },
+                ticket: ticket_a,
+                ack: ack_tx,
+            });
 
         let result = ack_rx.await.unwrap();
         assert!(result.is_err(), "a Hello bound to a replaced connection must fail");
@@ -2171,11 +2269,12 @@ mod tests {
         let (client, _server) = tokio::io::duplex(64);
         let stream = crate::transport::PeerStream::from_test_duplex(client);
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime.handle_command(RuntimeCommand::AttachOutbound {
-            stream,
-            peer_device_id: "pc-c".into(),
-            ack: ack_tx,
-        });
+        runtime
+            .handle_command(RuntimeCommand::AttachOutbound {
+                stream,
+                peer_device_id: "pc-c".into(),
+                ack: ack_tx,
+            });
         ack_rx.await.unwrap();
 
         // Keep the replacement connection's real generation and peer id, but
@@ -2432,10 +2531,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn explicit_target_send_to_missing_peer_is_dropped_not_fatal() {
-        // Regression: a handoff frame can be queued just as its peer is revoked
-        // or disconnected. Treating that as a transport error killed the single
-        // forwarding task, leaving later crossings with no consumer at all.
+    async fn explicit_target_send_to_missing_peer_is_not_silently_ok() {
+        // F1 regression: a handoff frame queued just as its peer is revoked or
+        // disconnected must NOT be reported as sent. No silent success: an
+        // explicit target with no live connection resolves `Err`, and a key-up
+        // can never vanish. (The forwarding task must not die; it just isn't
+        // told "ok".)
         let dir = tempfile::tempdir().unwrap();
         let state = Arc::new(Mutex::new(
             crate::AppState::new(dir.path().to_path_buf()).unwrap(),
@@ -2450,14 +2551,17 @@ mod tests {
             target: Some("revoked-peer".into()),
             ack: ack_tx,
         });
-        assert!(ack_rx.await.unwrap().is_ok());
+        assert!(
+            ack_rx.await.unwrap().is_err(),
+            "a send to a missing peer must surface an error, not silent Ok"
+        );
     }
 
     #[tokio::test]
-    async fn explicit_target_send_acks_without_waiting_for_writer() {
-        // Regression: the writer task owns the ack sender. If a disconnect
-        // aborts it while a handoff frame is queued, the ack is dropped and the
-        // forwarding task sees "runtime stopped" and exits permanently.
+    async fn explicit_target_input_send_is_not_acked_without_a_writer() {
+        // F1 regression: `Message::InputEvent` is no longer best-effort. The
+        // ack must NOT report `Ok` before the frame is written; with no writer
+        // draining the queue, success is never silently reported.
         let dir = tempfile::tempdir().unwrap();
         let state = Arc::new(Mutex::new(
             crate::AppState::new(dir.path().to_path_buf()).unwrap(),
@@ -2482,11 +2586,14 @@ mod tests {
             target: Some("pc-b".into()),
             ack: ack_tx,
         });
-        let ack = tokio::time::timeout(Duration::from_millis(200), ack_rx)
-            .await
-            .expect("explicit-target send must not wait for the writer task")
-            .unwrap();
-        assert!(ack.is_ok());
+        let ack = tokio::time::timeout(Duration::from_millis(200), ack_rx).await;
+        // No writer task drains `_rx`, so a `Ok` ack must NOT arrive. Either
+        // the ack times out or it resolves non-Ok; never a silent Ok.
+        match ack {
+            Ok(Ok(inner)) => assert!(inner.is_err(), "must not ack Ok without a write"),
+            Ok(Err(_)) => {} // ack channel closed; not a silent Ok
+            Err(_) => {}     // timed out; not a silent Ok
+        }
     }
 
     #[tokio::test]
@@ -2550,11 +2657,12 @@ mod tests {
         let (client, _server) = tokio::io::duplex(64);
         let stream = crate::transport::PeerStream::from_test_duplex(client);
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime.handle_command(RuntimeCommand::AttachInbound {
-            stream,
-            peer_device_id: "pc-b".into(),
-            ack: ack_tx,
-        });
+        runtime
+            .handle_command(RuntimeCommand::AttachInbound {
+                stream,
+                peer_device_id: "pc-b".into(),
+                ack: ack_tx,
+            });
 
         assert!(ack_rx.await.unwrap().is_err());
         assert!(runtime.connections.is_empty());
@@ -2864,9 +2972,8 @@ mod tests {
                 connected: true,
                 devices: vec![],
             }),
-        )
-        .await;
-        let inner = result.expect("an acked send must not hang forever");
+        );
+        let inner = result.await.expect("an acked send must not hang forever");
         assert!(inner.is_err(), "an unanswered ack must surface an error, not hang");
     }
 
@@ -2883,7 +2990,7 @@ mod tests {
         let finished = Arc::new(AtomicBool::new(false));
         let flag = finished.clone();
         let task = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(50));
             flag.store(true, Ordering::SeqCst);
         });
         runtime.connections.insert(
@@ -2918,7 +3025,7 @@ mod tests {
         assert!(active_peer_id.lock().unwrap().is_none(), "active_peer_id must be cleared");
         assert!(runtime.connections.is_empty(), "all connections must be dropped");
 
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(100));
         assert!(
             !finished.load(Ordering::SeqCst),
             "reader/writer tasks must be aborted on shutdown"

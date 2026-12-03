@@ -143,6 +143,45 @@ fn config_dir() -> PathBuf {
     std::env::temp_dir().join("myMouse")
 }
 
+/// Filename (next to `settings.json`, `trust.json`, `layout.json`, ...) holding
+/// the persisted emergency-stop state. A respawned backend re-applies it
+/// BEFORE accepting peers and never auto-resumes.
+pub(crate) const INPUT_STOPPED_FILE: &str = "input-stopped.json";
+
+fn input_stopped_path(config_dir: &std::path::Path) -> PathBuf {
+    config_dir.join(INPUT_STOPPED_FILE)
+}
+
+/// Read persisted emergency-stop state. Missing/corrupt file = not stopped
+/// (never silently *enable* input on a read error; corrupt JSON treats as not
+/// stopped only because a fresh install must default to working input — an
+/// explicit stopped=true on disk is always honored).
+pub(crate) fn load_input_stopped(config_dir: &std::path::Path) -> bool {
+    match std::fs::read_to_string(input_stopped_path(config_dir)) {
+        Ok(contents) => serde_json::from_str::<bool>(contents.trim())
+            .unwrap_or_else(|_| {
+                // Tolerate `{"stopped": true}` shape as well as bare `true`.
+                serde_json::from_str::<serde_json::Value>(&contents)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("stopped").and_then(Value::as_bool).or_else(|| v.as_bool())
+                    })
+                    .unwrap_or(false)
+            }),
+        Err(_) => false,
+    }
+}
+
+/// Persist emergency-stop state atomically (tmp + rename). `stopInput` /
+/// `resumeInput` call this; a respawned backend re-applies it on startup.
+pub(crate) fn persist_input_stopped(config_dir: &std::path::Path, stopped: bool) -> io::Result<()> {
+    std::fs::create_dir_all(config_dir)?;
+    let path = input_stopped_path(config_dir);
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_string(&stopped).unwrap_or_else(|_| "false".into()))?;
+    std::fs::rename(tmp, path)
+}
+
 fn emit(value: Value) {
     println!("{value}");
     let _ = io::stdout().flush();
@@ -561,30 +600,40 @@ async fn handle_request(
         }
         "stopInput" | "emergencyStop" => {
             network.set_input_enabled(false);
+            let config_dir = state.lock().unwrap().config_dir.clone();
             if let Ok(mut bridge) = state.lock().unwrap().input_bridge.lock() {
                 // Pause keeps the OS hooks installed but passes all input
                 // through. Stopping the hooks here made resume impossible.
                 bridge.pause();
             };
             InputBridge::release_modifiers();
+            // F2: persist stopped BEFORE acking; a respawned backend
+            // re-applies it on startup and never auto-resumes.
+            let persisted = persist_input_stopped(&config_dir, true);
             emit(json!({
                 "notification": "inputState",
                 "enabled": false,
                 "message": "remote input stopped",
+                "persisted": persisted.is_ok(),
             }));
-            rpc_ok(id, json!({ "ok": true, "enabled": false }));
+            rpc_ok(id, json!({ "ok": true, "enabled": false, "persisted": persisted.is_ok() }));
         }
         "resumeInput" => {
             network.set_input_enabled(true);
+            let config_dir = state.lock().unwrap().config_dir.clone();
             if let Ok(mut bridge) = state.lock().unwrap().input_bridge.lock() {
                 bridge.resume();
             };
+            // F2: persist resumed state; never auto-resume requires an
+            // explicit resumeInput which clears the persisted stopped flag.
+            let persisted = persist_input_stopped(&config_dir, false);
             emit(json!({
                 "notification": "inputState",
                 "enabled": true,
                 "message": "remote input resumed",
+                "persisted": persisted.is_ok(),
             }));
-            rpc_ok(id, json!({ "ok": true, "enabled": true }));
+            rpc_ok(id, json!({ "ok": true, "enabled": true, "persisted": persisted.is_ok() }));
         }
         "revokeDevice" | "revokePairing" => {
             let peer_id = params.get("peerId").and_then(Value::as_str).unwrap_or("");
@@ -920,14 +969,19 @@ async fn run_ipc() -> Result<(), String> {
     let config = config_dir();
     let state = Arc::new(Mutex::new(AppState::new(config.clone())?));
     let device_id = state.lock().unwrap().device_id.clone();
-    let input_gate = Arc::new(AtomicBool::new(true));
+    // F2: re-apply persisted emergency-stop BEFORE accepting peers. A respawned
+    // backend starts with injection gated off + forwarding paused if stopped,
+    // and NEVER auto-resumes. Peers are not accepted until this is applied.
+    let input_stopped = load_input_stopped(&config);
+    let input_gate = Arc::new(AtomicBool::new(!input_stopped));
     let network = network::start(
         state.clone(),
         device_id.clone(),
         String::new(),
         true,
-        input_gate,
+        input_gate.clone(),
     );
+    network.set_input_enabled(!input_stopped);
 
     // Production input capture: local events are forwarded to exactly one
     // peer, while remote events are injected only through the runtime gate.
@@ -942,8 +996,26 @@ async fn run_ipc() -> Result<(), String> {
                 Message::InputEvent { target, .. } => Some(target.clone()),
                 _ => None,
             };
-            if forward_network.send_to(message, target).await.is_err() {
-                break;
+            // Key/button UP safety: this event was already taken from local
+            // capture (the OS hook was told to suppress it). A send failure
+            // must NOT be silently swallowed and must NOT stop forwarding:
+            // breaking here would drop key-ups and leave keys stuck. Surface
+            // the error, release any locally held injected input + modifiers,
+            // and keep processing subsequent events (especially key-ups).
+            let is_key_or_button_up = matches!(
+                &message,
+                Message::InputEvent { payload, .. }
+                    if network::is_input_key_or_button_up_payload(payload)
+            );
+            if let Err(error) = forward_network.send_to(message, target).await {
+                emit(json!({
+                    "notification": "inputError",
+                    "error": error,
+                    "keyUpUndelivered": is_key_or_button_up,
+                }));
+                InputBridge::release_all_injected();
+                InputBridge::release_modifiers();
+                // Never break: a dropped key-up/button-up can leave a key stuck.
             }
         }
     });
@@ -965,13 +1037,25 @@ async fn run_ipc() -> Result<(), String> {
     // The topology bridge starts armed but with no handoff target. Local input
     // remains on this PC until a real MouseMove crosses a configured edge and
     // the crossing target matches the single connected peer.
+    //
+    // F2: if emergency-stop is persisted, pause forwarding too (not just the
+    // injection gate) BEFORE any peer can attach. Never auto-resume.
+    if input_stopped {
+        if let Ok(mut bridge) = bridge.lock() {
+            bridge.pause();
+        }
+    }
     {
         let mut st = state.lock().unwrap();
         st.input_bridge = bridge.clone();
     }
     let stop_network = network.clone();
+    let stop_config = config.clone();
     input::set_stop_callback(Arc::new(move || {
         stop_network.set_input_enabled(false);
+        // F2: any emergency stop (local escape hotkey OR send-failure) is
+        // persisted; a respawned backend re-applies it and never auto-resumes.
+        let _ = persist_input_stopped(&stop_config, true);
         emit(json!({
             "notification": "inputState",
             "enabled": false,
@@ -979,6 +1063,15 @@ async fn run_ipc() -> Result<(), String> {
         }));
     }));
     let _hook_task = InputBridge::start(bridge);
+
+    // F2: re-emit current inputState on startup (and again on reconnect) so a
+    // respawned backend + UI converge on the persisted stopped/running state.
+    emit(json!({
+        "notification": "inputState",
+        "enabled": network.input_enabled(),
+        "message": if input_stopped { "remote input stopped" } else { "remote input ready" },
+        "restored": input_stopped,
+    }));
 
     // Production identity is generated once and reused; its fingerprint is the
     // public pairing token. The private key never leaves the config directory.
@@ -1106,6 +1199,75 @@ mod tests {
     #[test]
     fn scaffold_compiles() {
         assert_eq!(env!("CARGO_PKG_NAME"), "mymouse-backend");
+    }
+
+    // ===================== F2 regression tests =====================
+
+    #[test]
+    fn persisted_stopped_state_round_trips_and_missing_is_not_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        // Missing file on a fresh install = not stopped (working input).
+        assert!(!load_input_stopped(dir.path()));
+        // Persist stopped; a "respawned" read sees it; never auto-resumed.
+        persist_input_stopped(dir.path(), true).unwrap();
+        assert!(dir.path().join(INPUT_STOPPED_FILE).exists());
+        assert!(load_input_stopped(dir.path()));
+        // Explicitly persist resumed; restart sees not stopped.
+        persist_input_stopped(dir.path(), false).unwrap();
+        assert!(!load_input_stopped(dir.path()));
+        // Stopped=true on disk is always honored over a default.
+        std::fs::write(dir.path().join(INPUT_STOPPED_FILE), "true").unwrap();
+        assert!(load_input_stopped(dir.path()));
+    }
+
+    #[test]
+    fn explicitly_stopped_on_disk_is_always_honored() {
+        let dir = tempfile::tempdir().unwrap();
+        persist_input_stopped(dir.path(), true).unwrap();
+        assert!(load_input_stopped(dir.path()));
+    }
+
+    #[test]
+    fn corrupt_stopped_file_falls_back_to_not_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(INPUT_STOPPED_FILE), "not json").unwrap();
+        assert!(!load_input_stopped(dir.path()));
+    }
+
+    #[tokio::test]
+    async fn stop_input_persists_stopped_and_resume_input_persists_resumed() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().to_path_buf();
+        let state = Arc::new(Mutex::new(AppState::new(config_dir.clone()).unwrap()));
+        let device_id = state.lock().unwrap().device_id.clone();
+        let network = network::start(
+            state.clone(),
+            device_id,
+            String::new(),
+            false,
+            Arc::new(AtomicBool::new(true)),
+        );
+
+        // stopInput -> persisted stopped + injection gated off + paused.
+        handle_request(&state, &network, 1, &json!({ "method": "stopInput" })).await;
+        assert!(!network.input_enabled(), "injection gate must close");
+        assert!(load_input_stopped(&config_dir), "stopped state must persist");
+        assert!(
+            !state.lock().unwrap().input_bridge.lock().unwrap().forwarding,
+            "forwarding must be paused"
+        );
+
+        // A "respawned" backend re-applies persisted stopped before peers.
+        assert!(load_input_stopped(&config_dir));
+
+        // resumeInput -> persisted resumed + injection re-enabled + resumed.
+        handle_request(&state, &network, 2, &json!({ "method": "resumeInput" })).await;
+        assert!(network.input_enabled(), "injection gate must reopen");
+        assert!(!load_input_stopped(&config_dir), "resumed state must persist");
+        assert!(
+            state.lock().unwrap().input_bridge.lock().unwrap().forwarding,
+            "forwarding must resume"
+        );
     }
 
     #[tokio::test]
