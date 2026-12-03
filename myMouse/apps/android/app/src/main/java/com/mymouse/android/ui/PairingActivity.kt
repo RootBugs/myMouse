@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.mymouse.android.MyMouseApp
+import com.mymouse.android.data.PairingApproval
 import com.google.zxing.integration.android.IntentIntegrator
 import com.mymouse.android.bridge.BridgeConnectRequest
 import com.mymouse.android.bridge.BridgeProvider
@@ -86,8 +88,10 @@ class PairingActivity : AppCompatActivity() {
 
         // C2 no self-grant: pairing code MUST come from host `pairingUri`, and
         // host `approvePairing(code, peerId=localId, fingerprint=deviceFingerprint, verified=true)`
-        // must run before we can receive `PairApprove`. We do NOT self-verify,
-        // self-approve, or persist any trust entry; trust is granted on the host.
+        // must run before we can receive `PairApprove`. We do NOT self-verify or
+        // self-approve; nothing is persisted before `PairApprove`; a local
+        // trusted entry is written only after `PairApprove`, and host approval
+        // remains authoritative (no self-grant).
         //   host pairingUri(peerId=localId, fingerprint=deviceFingerprint)
         //     -> mymouse://pair?code=<code>&id=<hostId>
         //   host approvePairing(code, localId, deviceFingerprint, verified=true)
@@ -112,14 +116,23 @@ class PairingActivity : AppCompatActivity() {
                         deviceName = localName,
                     )
                 )
-                // C2 no self-grant: do NOT write a local trusted-device entry.
-                // Trust is granted on the host by approvePairing; we only
-                // install the live session.
+                // A1 + C2 no self-grant: host approval is authoritative. Only NOW —
+                // after `PairApprove` received on the already-authenticated pinned
+                // mutual-TLS session (host ran `approvePairing`) — persist a local
+                // trusted-device entry. Nothing is persisted before `PairApprove`;
+                // `PairReject`/errors/timeouts never reach here; no auto-approve.
+                val trustedDevice = PairingApproval.persistApprovedPairing(
+                    sink = (application as MyMouseApp).trustStore,
+                    peerId = session.peerId,
+                    peerName = session.peerName,
+                    pinnedFingerprint = session.fingerprint,
+                )
+                // Install the live session only after trusted entry is stored.
                 SessionRegistry.install(session)
                 binding.pairingResult.text =
-                    "Paired with $hostId over pinned mutual TLS (${bridge.implementationName()}). " +
-                        "Host approved (pairingUri + approvePairing); no local trust entry was created. " +
-                        "Pinned server fingerprint $fingerprint. This device client-cert SHA-256=${deviceFingerprint ?: "unavailable"}."
+                    "Paired with ${trustedDevice.name} (${trustedDevice.deviceId}) over pinned mutual TLS (${bridge.implementationName()}). " +
+                        "Host approved (pairingUri + approvePairing); local trusted device saved. " +
+                        "Pinned server SHA-256 ${trustedDevice.fingerprint}. This device client-cert SHA-256=${deviceFingerprint ?: "unavailable"}."
             } catch (e: Exception) {
                 SessionRegistry.clear()
                 binding.pairingResult.text =

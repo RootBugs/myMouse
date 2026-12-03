@@ -8,7 +8,7 @@ import org.json.JSONObject
  * Local trusted device storage. Scaffold implementation uses SharedPreferences + JSON.
  * Production should use encrypted storage and align with the Rust bridge trust model.
  */
-class TrustedDeviceStore(context: Context) {
+class TrustedDeviceStore(context: Context) : TrustedDeviceSink {
     private val prefs = context.getSharedPreferences("mymouse_trust_store", Context.MODE_PRIVATE)
 
     fun list(): List<TrustedDevice> {
@@ -19,7 +19,14 @@ class TrustedDeviceStore(context: Context) {
         }.sortedBy { it.name }
     }
 
-    fun upsert(device: TrustedDevice) {
+    /**
+     * Add or replace the trusted-device entry keyed by `device.deviceId`.
+     *
+     * Called ONLY after a host `PairApprove` on the pinned mutual-TLS session
+     * (see [PairingApproval]); never before approval, never on reject/error.
+     * Revocation uses [revoke].
+     */
+    override fun upsert(device: TrustedDevice) {
         val devices = list().filterNot { it.deviceId == device.deviceId } + device
         save(devices)
     }

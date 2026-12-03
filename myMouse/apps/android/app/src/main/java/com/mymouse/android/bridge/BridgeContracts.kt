@@ -49,7 +49,12 @@ interface MyMouseBridge {
     /** Connect only; requires a pinned fingerprint and an already-trusted peer. */
     suspend fun connect(request: BridgeConnectRequest): BridgeSession
 
-    /** Connect, send Hello + PairCode, and require PairApprove before trust is stored. */
+    /**
+     * Connect, send Hello + PairCode, and require PairApprove on the pinned
+     * mutual-TLS session. On success the caller persists a local trusted
+     * entry ONLY after PairApprove; nothing is persisted on reject/error.
+     * C2 no self-grant: host `approvePairing` remains authoritative.
+     */
     suspend fun connectAndPair(request: BridgeConnectRequest): BridgeSession
 }
 
@@ -70,7 +75,11 @@ data class BridgeConnectRequest(
  * dispatched on a single reader coroutine. Close is idempotent.
  */
 interface BridgeSession : Closeable {
+    /** Verified host peer id: from the host `Hello` on this session, else the requested peer id. */
     val peerId: String
+    /** Host device name from the host `Hello`, if provided; null when unavailable. */
+    val peerName: String?
+    /** SHA-256 (lowercase hex) of the pinned server certificate verified on this connection. */
     val fingerprint: String
     val isConnected: Boolean
 

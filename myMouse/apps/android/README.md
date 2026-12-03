@@ -1,11 +1,11 @@
 # myMouse Android app
 
-Source tree for the Android companion. There is **no APK in this workspace** and
-**nothing was device-tested**: this host has Java but no Android SDK, no Android
-NDK and no Gradle, and no installed `kotlinc`. Kotlin sources were type-checked
-with the cached Kotlin 1.9.24 compiler against temporary local Android stubs;
-that is a static syntax/type check, **not** an Android build. Real compilation
-must happen on a machine with Android SDK/Gradle before any runtime claim is made.
+Source tree for the Android companion. **Nothing was device-tested.** On a
+host with an Android SDK + Gradle (e.g. `ANDROID_HOME`/`ANDROID_SDK_ROOT` +
+`gradle 8.7`), `gradle --no-daemon assembleDebug testDebugUnitTest` builds a
+debug APK and runs JVM unit tests; on this machine that command is
+**BUILD SUCCESSFUL**. That is a compile + JVM-test check, **not** a runtime
+claim: no Android device/emulator test has been performed.
 
 ## Status (honest)
 
@@ -16,7 +16,7 @@ must happen on a machine with Android SDK/Gradle before any runtime claim is mad
 | v2 wire codec | Implemented, source-only | `WireProtocol.kt` mirrors bincode 1.3 fixint LE + 2-byte LE version; frame header is `u32 BE`. Byte layout is pinned by the Rust golden test in `shared/android-bridge/src/transport.rs`. |
 | Pinned TLS | Implemented, source-only | **Mutual** TLS. Server pinned by SHA-256 of the DER end-entity cert against 64 lowercase hex chars; hostname/CA chain cannot substitute; post-handshake pin re-check. Client side presents a **persisted per-device keypair** (Android Keystore alias `mymouse_device_identity`, generated once) via `X509KeyManager`; `SSLContext.init` is never called with `null` key managers. The backend production listener requires `client_auth_mandatory` + pinned client cert. **C1.** |
 | Device client-cert fingerprint | Implemented, source-only | `PinnedTlsBridge.deviceClientCertFingerprint()`: SHA-256 over DER of this device's persisted client cert (lowercase hex; backend `certificate_fingerprint` parity), cached + persisted (SharedPreferences `mymouse_device_client_cert_sha256` when a `Context` is provided). Registered with the host through pairing. **C1.** |
-| Pairing UI | Implemented, source-only | QR/manual code + host id + address/port + host-fingerprint; pairing code comes from host `pairingUri`. **C2 no self-grant:** no local trusted-device entry is written; trust is granted on the host by `approvePairing`; `PairApprove` on the pinned mutual-TLS socket is required. |
+| Pairing UI | Implemented, source-only | QR/manual code + host id + address/port + host-fingerprint; pairing code comes from host `pairingUri`. **C2 no self-grant:** trust is granted on the host by `approvePairing`; `PairApprove` on the pinned mutual-TLS socket is required; **A1 post-approval persistence:** only after `PairApprove`, a local `TrustedDevice` is persisted via `TrustedDeviceStore.upsert` (deviceId = verified host peer id from host `Hello`/session, name = host device name if available, fingerprint = SHA-256 of the pinned server certificate verified on this connection, capabilities = current local defaults); nothing is persisted before `PairApprove`, and `PairReject`/errors/timeouts persist nothing; revoke removes the entry + live auth. |
 | File transfer UI | Implemented, source-only | Real v2 offer/accept/chunk/complete with SHA-256 and size verification, 64 MiB local cap, sanitized filenames. Requires a paired pinned host. |
 | Remote screen touch input | Implemented, source-only | Touch gestures are encoded as backend-exact bincode `CapturedEvent` and sent as v2 `InputEvent` frames, `target` = peer local id, only to a trusted peer with input+screen. |
 | Remote screen **video** | Not implemented | No decoder/renderer dependency; the UI says so and does not claim streaming. |
@@ -25,7 +25,7 @@ must happen on a machine with Android SDK/Gradle before any runtime claim is mad
 | QR scanner | Source-only | Uses zxing dependency; needs camera permission/Play Services on a real device. |
 | UniFFI native library | Not present | No UDL/generated classes/`.so` in this tree. `BridgeProvider` logs and falls through; it never fabricates JNI. |
 | Kotlin static check | Passed, not an Android build | All `src/main/java/**/*.kt` compiled with cached Kotlin 1.9.24 against temporary Android/AndroidX stubs. |
-| APK build / device test | **Not done** | Android SDK/NDK/Gradle unavailable. |
+| APK build / JVM tests | **Build + JVM unit tests verified** | `gradle --no-daemon assembleDebug testDebugUnitTest` BUILD SUCCESSFUL; device/emulator runtime test **not** done. |
 
 ## Bridge API (`com.mymouse.android.bridge`)
 
@@ -34,7 +34,8 @@ must happen on a machine with Android SDK/Gradle before any runtime claim is mad
   `verifyCode(expected, entered)` — pure helpers matching `pairing.rs`.
 - `normalizeFingerprint(value)` — accepts colons/spaces/uppercase, returns 64 lowercase hex chars.
 - `suspend connect(request)` — mutual TLS + pin check + **v2 `Hello` FIRST** (version 2, device id/name); for already-trusted peers. **C2.**
-- `suspend connectAndPair(request)` — mutual TLS + pinned server + **trusted v2 `Hello` first**, then `PairCode` once, requires `PairApprove`; no self-grant. **C2.**
+- `suspend connectAndPair(request)` — mutual TLS + pinned server + **trusted v2 `Hello` first**, then `PairCode` once, requires `PairApprove`; no self-grant; caller persists a local trusted-device entry ONLY after `PairApprove`. **C2.**
+- `BridgeSession.peerId` / `peerName` — verified host peer id + host device name from the host `Hello` (peer id falls back to requested host id); `BridgeSession.fingerprint` — SHA-256 of the pinned server certificate verified on this connection.
 - `PinnedTlsBridge.deviceClientCertFingerprint()` — SHA-256 DER fingerprint of this device's persisted client keypair; register it through host `pairingUri` + `approvePairing`. **C1.**
 - `verifyCode(expected, entered)` — 6-digit check + constant-time comparison (`WireProtocol.constantTimeEquals`).
 - `BridgeSession.send`, `awaitMessage`, listeners, `close` — one serialized writer, one reader coroutine.
@@ -116,17 +117,20 @@ Accessibility APIs; `Key`/`MouseWheel` are not injected on Android.
   authorization, clears pending gesture state and closes the socket. Clearing
   requires the explicit **Re-enable input** button.
 
-## Gradle tasks (not run in this environment)
+## Gradle tasks
 
-Android SDK/NDK/Gradle were not installed on this Windows host. `gradlew.bat` is a placeholder; run `gradle wrapper` on a machine with Gradle, or install the wrapper JAR, before using the wrapper.
+Build verified on an Android SDK + Gradle host. `gradlew.bat` is a
+**placeholder** and `gradle-wrapper.jar` is **not** bundled; either run
+`gradle wrapper` once (with an installed Gradle) to generate the wrapper, or
+invoke an installed Gradle directly. On this machine `gradle` is **not** on
+PATH; use `C:\Users\hp\gradle-8.7\bin\gradle.bat` (or add it to PATH) with
+`ANDROID_HOME` / `ANDROID_SDK_ROOT` set.
 
 ```powershell
-# From myMouse/apps/android
-gradle wrapper                 # generate wrapper jar if missing
-.\gradlew.bat :app:assembleDebug
-.\gradlew.bat :app:lintDebug
-.\gradlew.bat :app:testDebugUnitTest
-.\gradlew.bat :app:connectedDebugAndroidTest  # requires emulator/device
+# From myMouse/apps/android, ANDROID_HOME / ANDROID_SDK_ROOT set
+gradle --no-daemon assembleDebug testDebugUnitTest   # BUILD SUCCESSFUL on this machine
+gradle --no-daemon :app:lintDebug                    # optional
+gradle --no-daemon :app:connectedDebugAndroidTest    # requires emulator/device (not run)
 ```
 
 ## Emulator smoke test (not run here)
@@ -137,7 +141,7 @@ No emulator/device was available. On a machine with Android SDK + emulator:
 2. Build and install: `.\gradlew.bat :app:installDebug`.
 3. Launch app and confirm MainActivity renders and navigation buttons open Pairing, Trusted devices, File transfer, Remote screen, and Settings.
 4. In Settings, open Accessibility settings and confirm the myMouse service is listed; enable it only for testing.
-5. Pairing flow: enter a 6-digit code and host id; host `pairingUri` + `approvePairing` (with this device's client-cert SHA-256) must approve; confirm NO local trusted-device entry is created (no self-grant).
+5. Pairing flow: enter a 6-digit code and host id; host `pairingUri` + `approvePairing` (with this device's client-cert SHA-256) must approve (no self-grant); confirm a local trusted-device entry is created **only after** `PairApprove`, nothing is persisted on `PairReject`/error/timeout, and revoke removes the entry + live auth.
 6. QR flow: scan a `mymouse://pair?code=123456&id=host1` QR and confirm fields populate.
 7. File transfer: with no paired session, confirm the UI refuses and says no transfer will be attempted; then repeat with a real paired, files-enabled host to verify offer/chunk/verify.
 8. Remote screen: confirm placeholder clearly states streaming is not implemented.

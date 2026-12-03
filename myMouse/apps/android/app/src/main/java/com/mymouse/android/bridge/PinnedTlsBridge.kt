@@ -88,9 +88,10 @@ internal object TlsProviderChoice {
  *
  * C2: on every connection a trusted myMouse **v2 `Hello` is sent FIRST** (see
  * `shared/android-bridge/src/transport.rs::hello_message`), then any
- * `PairCode`. Nothing here grants trust locally or self-persists trust;
- * trust is granted on the host only by `approvePairing`, and `PairApprove`
- * must be received over the pinned mutual-TLS socket.
+ * `PairCode`. C2 no self-grant: nothing here grants trust or self-persists
+ * trust; trust is granted on the host only by `approvePairing`, `PairApprove`
+ * must be received over the pinned mutual-TLS socket, and a caller persists a
+ * local trusted-device entry ONLY after `PairApprove` (never on reject/error).
  */
 class PinnedTlsBridge(private val context: Context? = null) : MyMouseBridge {
     private val secureRandom = SecureRandom()
@@ -237,8 +238,10 @@ class PinnedTlsBridge(private val context: Context? = null) : MyMouseBridge {
      * fingerprint=<deviceClientCertFingerprint>)` (host registers + binds THIS
      * device's client-cert fingerprint); host `approvePairing(code, peerId,
      * fingerprint, verified=true)` must have been called before `PairApprove`.
-     * `pairingCode` is sent EXACTLY ONCE. C2 no self-grant: this NEVER persists
-     * trust locally, never grants itself a pin, and requires `PairApprove`.
+     * `pairingCode` is sent EXACTLY ONCE. C2 no self-grant: this bridge never
+     * grants itself a pin and requires `PairApprove`; it does NOT persist trust
+     * itself — the caller persists a local trusted-device entry ONLY after
+     * `PairApprove`, never on `PairReject`/error/timeout.
      */
     override suspend fun connectAndPair(request: BridgeConnectRequest): BridgeSession {
         val code = request.pairingCode.trim()
@@ -350,7 +353,8 @@ class PinnedTlsBridge(private val context: Context? = null) : MyMouseBridge {
         const val PAIRING_CONTRACT: String =
             "mymouse pairing: host pairingUri(peerId, clientCertSha256) -> mymouse://pair?code&id; " +
                 "host approvePairing(code, peerId, clientCertSha256, verified=true); " +
-                "v2 Hello first on pinned mutual TLS; one-time PairCode; PairApprove; no self-grant"
+                "v2 Hello first on pinned mutual TLS; one-time PairCode; PairApprove; no self-grant; " +
+                "local trusted-device entry persisted only after PairApprove"
     }
 
     /** Only the first certificate in the chain is pinned, exactly like the backend verifier. */
@@ -384,9 +388,21 @@ object InputEventSink {
 /** One pinned connection; one reader coroutine; serialized writes. */
 private class PinnedTlsSession(
     private val socket: SSLSocket,
-    override val peerId: String,
+    peerId: String,
     override val fingerprint: String,
 ) : BridgeSession {
+
+    // Verified host peer id. Seeded with the requested host id; refined to the
+    // host's own `Hello.deviceId` once its trusted v2 Hello arrives. Used as the
+    // trusted-store key, matching `InputRouter`/`SessionRegistry`.
+    @Volatile
+    override var peerId: String = peerId
+        private set
+
+    // Host device name from the host `Hello`, if provided.
+    @Volatile
+    override var peerName: String? = null
+        private set
     private val input = DataInputStream(socket.getInputStream())
     private val output = DataOutputStream(socket.getOutputStream())
     private val writeLock = Any()
@@ -412,6 +428,11 @@ private class PinnedTlsSession(
             try {
                 while (!closed) {
                     val message = WireProtocol.readFrame(input)
+                    if (message is WireMessage.Hello) {
+                        // Capture verified host identity from its trusted v2 Hello.
+                        if (message.deviceId.isNotBlank()) peerId = message.deviceId
+                        if (message.name.isNotBlank()) peerName = message.name
+                    }
                     if (message is WireMessage.InputEvent) {
                         InputEventSink.receive(message.target, message.payload, fingerprint)
                     }
