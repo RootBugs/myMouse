@@ -3,8 +3,15 @@ export interface BridgeOptions {
 }
 
 export interface IpcProcess {
-  stdin: { write(line: string): boolean };
-  stdout: { on(event: 'data', cb: (chunk: Buffer | string) => void): void };
+  stdin: {
+    write(line: string): boolean;
+    on?(event: string, cb: (error: Error) => void): void;
+    end?(): void;
+    destroy?(): void;
+  };
+  stdout: {
+    on(event: string, cb: (chunk: Buffer | string) => void): void;
+  };
   onExit?: (cb: () => void) => void;
 }
 
@@ -27,6 +34,14 @@ export class Bridge {
     private options: BridgeOptions = {},
   ) {
     this.proc.stdout.on('data', (chunk) => this.onData(chunk));
+    // A dead backend can make stdin writes emit async EPIPE. Without an
+    // 'error' listener Node treats it as uncaughtException and crashes Electron.
+    this.proc.stdin.on?.('error', () => {
+      this.close('backend exited');
+    });
+    this.proc.stdout.on?.('error', () => {
+      this.close('backend exited');
+    });
     this.proc.onExit?.(() => this.close('backend exited'));
   }
 
@@ -70,6 +85,11 @@ export class Bridge {
   close(reason = 'backend exited'): void {
     if (this.closed) return;
     this.closed = true;
+    this.buffer = '';
+
+    // Stop accepting bytes after close; a late write into a dead pipe is what
+    // produces the unhandled EPIPE in the first place.
+    this.proc.stdin.destroy?.() ?? this.proc.stdin.end?.();
 
     for (const [id, pending] of this.pending) {
       this.pending.delete(id);

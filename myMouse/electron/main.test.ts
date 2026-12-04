@@ -97,4 +97,33 @@ describe('Electron main backend lifecycle', () => {
       vi.useRealTimers();
     }
   });
+
+  it('does not loop forever when a backend spawns then exits immediately (respawn cap holds)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.resetModules();
+      mocks.spawn.mockClear();
+      mocks.ipcHandlers.clear();
+      mocks.childHandlers.clear();
+      mocks.notifications.length = 0;
+
+      await import('./main');
+      await Promise.resolve();
+      expect(mocks.spawn).toHaveBeenCalledTimes(1);
+
+      // Simulate: process spawns, then exits non-zero repeatedly (e.g. bad config/port).
+      // 'spawn' must NOT reset the respawn cap; only a long-lived stable run should.
+      for (let i = 0; i < 10; i++) {
+        mocks.childHandlers.get('spawn')?.();
+        mocks.childHandlers.get('exit')?.(1, null);
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+
+      // MAX_RESPAWN_ATTEMPTS is 5: initial + 5 respawns = 6 spawns total, then stop.
+      expect(mocks.spawn.mock.calls.length).toBeLessThanOrEqual(6);
+      expect(mocks.notifications.some((m) => (m as { notification?: string }).notification === 'backendRespawnFailed')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -11,12 +11,16 @@ const NOTIFICATION_CHANNEL = 'mymouse:notification';
 // loop forever (e.g. a missing executable) and never respawn during shutdown.
 const RESPAWN_DELAY_MS = 1_000;
 const MAX_RESPAWN_ATTEMPTS = 5;
+// A backend that spawns but dies immediately (bad config/port/identity) must
+// count against the cap. Success is "stayed up this long", not merely "spawned".
+const RESPAWN_STABLE_MS = 5_000;
 
 let backend: ChildProcess | null = null;
 let bridge: Bridge | null = null;
 let backendAvailable = true;
 let shuttingDown = false;
 let respawnTimer: ReturnType<typeof setTimeout> | null = null;
+let stableTimer: ReturnType<typeof setTimeout> | null = null;
 let respawnAttempts = 0;
 
 function notify(message: unknown): void {
@@ -25,9 +29,19 @@ function notify(message: unknown): void {
   }
 }
 
-function handleBackendGone(reason: string, notification: unknown): void {
-  if (!backendAvailable) return;
+function cancelStable(): void {
+  if (stableTimer !== null) {
+    clearTimeout(stableTimer);
+    stableTimer = null;
+  }
+}
+
+function handleBackendGone(child: ChildProcess, reason: string, notification: unknown): void {
+  // Late events from a replaced child must not tear down the current backend.
+  if (child !== backend) return;
+  if (!backendAvailable && bridge === null && backend === null) return;
   backendAvailable = false;
+  cancelStable();
   bridge?.close(reason);
   bridge = null;
   backend = null;
@@ -67,6 +81,7 @@ function startBackend(): void {
   const child = spawn(exe, ['--ipc', 'stdio'], { stdio: ['pipe', 'pipe', 'pipe'] });
   backend = child;
   backendAvailable = true;
+  cancelStable();
 
   const currentBridge = new Bridge(child as unknown as ConstructorParameters<typeof Bridge>[0], {
     timeoutMs: BACKEND_IPC_TIMEOUT_MS,
@@ -74,28 +89,49 @@ function startBackend(): void {
   bridge = currentBridge;
   currentBridge.onNotification(notify);
 
+  // A dead pipe must never crash the Electron main process (EPIPE is async).
+  child.stdin?.on?.('error', () => undefined);
+  child.stdout?.on?.('error', () => undefined);
+  child.stderr?.on?.('error', () => undefined);
+  // Drain stderr so a noisy backend can't deadlock on a full pipe; surface a
+  // small tail in the log for crash diagnosis.
+  child.stderr?.on?.('data', (chunk: Buffer | string) => {
+    const text = chunk.toString().trim();
+    if (text) console.error(`[mymouse-backend] ${text}`);
+  });
+
   child.on('spawn', () => {
-    // Process actually started: clear the backoff and tell the renderer.
+    if (child !== backend) return;
+    // Process actually started. Do NOT reset respawnAttempts here: a backend
+    // that spawns then exits immediately would defeat the cap. Count only a
+    // child that stays up for RESPAWN_STABLE_MS as a successful start.
     backendAvailable = true;
-    respawnAttempts = 0;
+    cancelStable();
+    stableTimer = setTimeout(() => {
+      stableTimer = null;
+      if (child === backend && backendAvailable) {
+        respawnAttempts = 0;
+      }
+    }, RESPAWN_STABLE_MS);
+    (stableTimer as { unref?: () => void }).unref?.();
     notify({ notification: 'backendRestarted' });
   });
 
   child.on('error', (error: Error) => {
-    handleBackendGone(`backend error: ${error.message}`, {
+    handleBackendGone(child, `backend error: ${error.message}`, {
       notification: 'backendError',
       error: error.message,
     });
   });
   child.on('exit', (code, signal) => {
-    handleBackendGone('backend exited', {
+    handleBackendGone(child, 'backend exited', {
       notification: 'backendExit',
       code,
       signal,
     });
   });
   child.on('close', (code, signal) => {
-    handleBackendGone('backend exited', {
+    handleBackendGone(child, 'backend exited', {
       notification: 'backendExit',
       code,
       signal,
@@ -141,17 +177,36 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow();
 });
 
-app.on('window-all-closed', () => {
+function shutdownBackend(): void {
   shuttingDown = true; // stop respawning while quitting
   cancelRespawn();
-  backend?.kill();
+  cancelStable();
+  const child = backend;
+  if (!child) return;
+  bridge?.close('app shutting down');
+  bridge = null;
+  backendAvailable = false;
+  // Ask the backend to quit gracefully so it can release injected keys and
+  // finish transfers. Force-kill is only a fallback after a short grace.
+  try {
+    child.stdin?.write?.(JSON.stringify({ id: 0, method: 'quit', params: {} }) + '\n');
+    child.stdin?.end?.();
+  } catch {
+    // pipe already closed; the kill below handles it
+  }
+  const forceKill = setTimeout(() => {
+    if (!child.killed) child.kill();
+  }, 500);
+  (forceKill as { unref?: () => void }).unref?.();
+  child.once?.('exit', () => clearTimeout(forceKill));
   backend = null;
+}
+
+app.on('window-all-closed', () => {
+  shutdownBackend();
   if (process.platform !== 'darwin') app.quit();
 });
 
 app.on('will-quit', () => {
-  shuttingDown = true;
-  cancelRespawn();
-  backend?.kill();
-  backend = null;
+  shutdownBackend();
 });
