@@ -62,7 +62,7 @@ struct AppState {
     /// Pairing token for this install, filled in when production starts.
     identity_fingerprint: String,
     listen_port: u16,
-    /// Fingerprint → device ID map used by the mutual-TLS listener.
+    /// Fingerprint â†’ device ID map used by the mutual-TLS listener.
     client_pins: ClientPinMap,
     /// Latest mDNS peers, keyed by device ID.
     discovered: Arc<RwLock<HashMap<String, discovery::Peer>>>,
@@ -154,7 +154,7 @@ fn input_stopped_path(config_dir: &std::path::Path) -> PathBuf {
 
 /// Read persisted emergency-stop state. Missing/corrupt file = not stopped
 /// (never silently *enable* input on a read error; corrupt JSON treats as not
-/// stopped only because a fresh install must default to working input — an
+/// stopped only because a fresh install must default to working input â€” an
 /// explicit stopped=true on disk is always honored).
 pub(crate) fn load_input_stopped(config_dir: &std::path::Path) -> bool {
     match std::fs::read_to_string(input_stopped_path(config_dir)) {
@@ -1354,7 +1354,7 @@ mod tests {
         std::fs::write(&source, vec![1u8; 32]).unwrap();
 
         let mut app = AppState::new(dir.path().to_path_buf()).unwrap();
-        app.trust.grant("pc-c", Capabilities::default());
+        app.trust.grant("pc-c", Capabilities::all());
         let state = Arc::new(Mutex::new(app));
         let device_id = state.lock().unwrap().device_id.clone();
         let network = network::start(
@@ -1493,7 +1493,7 @@ mod tests {
         // verdict to pc-b, whose ownership gate rejected it.
         let dir = tempfile::tempdir().unwrap();
         let mut app = AppState::new(dir.path().to_path_buf()).unwrap();
-        app.trust.grant("pc-c", Capabilities::default());
+        app.trust.grant("pc-c", Capabilities::all());
         app.settings.file_transfer.save_dir = dir.path().join("downloads").to_string_lossy().to_string();
         app.transfers.set_settings(app.settings.file_transfer.clone());
         let transfer_id = "incoming-from-c-accept";
@@ -1571,7 +1571,7 @@ mod tests {
         // transfer record stuck.
         let dir = tempfile::tempdir().unwrap();
         let mut app = AppState::new(dir.path().to_path_buf()).unwrap();
-        app.trust.grant("pc-c", Capabilities::default());
+        app.trust.grant("pc-c", Capabilities::all());
         app.settings.file_transfer.save_dir = dir.path().join("downloads").to_string_lossy().to_string();
         app.transfers.set_settings(app.settings.file_transfer.clone());
         let transfer_id = "incoming-from-c-reject";
@@ -1742,7 +1742,7 @@ mod tests {
     fn inbound_hello_requires_trust_and_supported_version() {
         let mut state =
             AppState::with_device_id(std::env::temp_dir(), "local-pc".to_string()).unwrap();
-        state.trust.grant("pc-b", Capabilities::default());
+        state.trust.grant("pc-b", Capabilities::all());
         let pin = "c".repeat(64);
         state.trust.set_fingerprint("pc-b", pin.clone());
         let state = Arc::new(Mutex::new(state));
@@ -1823,7 +1823,7 @@ mod tests {
 
         let mut app =
             AppState::with_device_id(state_dir.path().to_path_buf(), "local-pc".into()).unwrap();
-        app.trust.grant("pc-b", Capabilities::default());
+        app.trust.grant("pc-b", Capabilities::all());
         app.trust.set_fingerprint("pc-b", client_fp.clone());
         let state = Arc::new(Mutex::new(app));
 

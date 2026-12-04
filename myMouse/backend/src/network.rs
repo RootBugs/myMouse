@@ -1616,7 +1616,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     fn caps() -> Capabilities {
-        Capabilities::default()
+        Capabilities::all()
     }
 
     fn connection(peer_device_id: &str) -> Connection {

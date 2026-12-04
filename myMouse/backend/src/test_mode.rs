@@ -188,7 +188,7 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
     // peer full capabilities so the same dispatch gates can be exercised.
     {
         let mut st = state.lock().unwrap();
-        st.trust.grant(&peer_id, Capabilities::default());
+        st.trust.grant(&peer_id, Capabilities::all());
         let _ = std::fs::create_dir_all(&st.config_dir);
         let trust_file = st.config_dir.join("trust.json");
         let _ = st.trust.save(trust_file);
@@ -243,7 +243,7 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
                     };
                     {
                         let mut st = accept_state.lock().unwrap();
-                        st.trust.grant(&peer_id, Capabilities::default());
+                        st.trust.grant(&peer_id, Capabilities::all());
                     }
                     if accept_network.attach_inbound(stream, peer_id).await.is_err() {
                         break;
