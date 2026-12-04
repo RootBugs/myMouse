@@ -30,9 +30,12 @@ pub fn bridge_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Build a default capabilities object for newly trusted devices.
+/// Build the full capability set for a newly trusted device.
+///
+/// This is an explicit grant for the pairing path; parsing a stored entry
+/// still defaults to deny-all ([`Capabilities::default`]).
 pub fn default_capabilities() -> Capabilities {
-    Capabilities::default()
+    Capabilities::all()
 }
 
 #[cfg(test)]

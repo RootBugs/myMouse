@@ -2,7 +2,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Per-device grants. The default is deny-all: a capability that is missing
+/// from an on-disk entry (or from a malformed entry) must never be inferred as
+/// granted. Callers that intend to grant everything (pairing, test mode) must
+/// ask for [`Capabilities::all`] explicitly.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Capabilities {
     pub input: bool,
     pub clipboard: bool,
@@ -10,8 +15,9 @@ pub struct Capabilities {
     pub screen: bool,
 }
 
-impl Default for Capabilities {
-    fn default() -> Self {
+impl Capabilities {
+    /// Explicitly grants every capability. Never used as a parse/load fallback.
+    pub const fn all() -> Self {
         Self {
             input: true,
             clipboard: true,
@@ -23,7 +29,9 @@ impl Default for Capabilities {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct TrustedDevice {
+    #[serde(default)]
     capabilities: Capabilities,
+    #[serde(default)]
     fingerprint: Option<String>,
 }
 
@@ -44,15 +52,57 @@ pub fn is_valid_id(id: &str) -> bool {
 }
 
 impl TrustStore {
+    /// Load the trust store one entry at a time.
+    ///
+    /// A single malformed device entry must not discard every other trusted
+    /// device. Only the offending entry is skipped (with a warning); valid
+    /// entries keep their exact grants and pins. A corrupt top-level document
+    /// cannot be parsed entry-wise, so it falls back to an empty store.
     pub fn load(path: impl AsRef<Path>) -> Self {
         let path = path.as_ref();
-        match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|_| {
-                eprintln!("warning: corrupt trust store at {}, using empty store", path.display());
-                Self::default()
-            }),
-            Err(_) => Self::default(),
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(_) => return Self::default(),
+        };
+        let document: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!(
+                    "warning: corrupt trust store at {} ({}), using empty store",
+                    path.display(),
+                    error
+                );
+                return Self::default();
+            }
+        };
+        let Some(devices) = document.get("devices").and_then(|value| value.as_object()) else {
+            eprintln!(
+                "warning: trust store at {} has no device map, using empty store",
+                path.display()
+            );
+            return Self::default();
+        };
+
+        let mut store = Self::default();
+        for (id, value) in devices {
+            if !is_valid_id(id) {
+                eprintln!("warning: trust store at {} contains invalid device id {id:?}; skipped", path.display());
+                continue;
+            }
+            match serde_json::from_value::<TrustedDevice>(value.clone()) {
+                Ok(device) => {
+                    store.devices.insert(id.clone(), device);
+                }
+                Err(error) => {
+                    eprintln!(
+                        "warning: trust store at {} has an invalid entry for {id:?} ({}); entry skipped",
+                        path.display(),
+                        error
+                    );
+                }
+            }
         }
+        store
     }
 
     pub fn save(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
@@ -167,7 +217,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = TrustStore::default();
         for id in ["", "pc/../evil", "pc!b", " pc", "a/b", "a.b"] {
-            store.grant(id, Capabilities::default());
+            store.grant(id, Capabilities::all());
             assert!(!store.is_trusted(id), "invalid id was trusted: {id:?}");
         }
         assert!(store.capabilities_map().is_empty());
@@ -230,7 +280,7 @@ mod tests {
     #[test]
     fn trust_ids_are_exact_and_revocation_removes_the_pin() {
         let mut store = TrustStore::default();
-        store.grant("pc-b", Capabilities::default());
+        store.grant("pc-b", Capabilities::all());
         store.set_fingerprint("pc-b", "a".repeat(64));
         assert!(store.is_trusted("pc-b"));
         assert!(!store.is_trusted("pc!b"), "sanitized collisions must not grant trust");
@@ -238,5 +288,105 @@ mod tests {
         store.revoke("pc-b");
         assert!(!store.is_trusted("pc-b"));
         assert!(store.fingerprint_map().is_empty());
+    }
+
+    #[test]
+    fn default_capabilities_deny_everything() {
+        let caps = Capabilities::default();
+        assert!(!caps.input);
+        assert!(!caps.clipboard);
+        assert!(!caps.files);
+        assert!(!caps.screen);
+        assert_eq!(Capabilities::all(), Capabilities { input: true, clipboard: true, files: true, screen: true });
+    }
+
+    #[test]
+    fn missing_or_partial_capabilities_load_fail_closed_but_keep_the_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "devices": {
+                    "pc-missing": { "fingerprint": null },
+                    "pc-partial": { "capabilities": { "input": true }, "fingerprint": null },
+                    "pc-full": { "capabilities": { "input": true, "clipboard": false, "files": true, "screen": false }, "fingerprint": "aabb" }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let store = TrustStore::load(&path);
+        assert!(store.is_trusted("pc-missing"));
+        assert_eq!(store.capabilities("pc-missing"), Some(&Capabilities::default()));
+        assert!(!store.allows_peer("pc-missing"), "missing capabilities must not grant access");
+
+        assert!(store.is_trusted("pc-partial"));
+        assert_eq!(
+            store.capabilities("pc-partial"),
+            Some(&Capabilities { input: true, clipboard: false, files: false, screen: false })
+        );
+
+        assert_eq!(
+            store.capabilities("pc-full"),
+            Some(&Capabilities { input: true, clipboard: false, files: true, screen: false })
+        );
+        assert_eq!(store.fingerprint("pc-full"), Some("aabb"));
+    }
+
+    #[test]
+    fn one_malformed_entry_does_not_wipe_the_rest_of_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "devices": {
+                    "pc-good": { "capabilities": { "input": true, "clipboard": true, "files": false, "screen": false }, "fingerprint": "deadbeef" },
+                    "pc-broken": { "capabilities": "not-an-object", "fingerprint": 42 },
+                    "pc-other": { "capabilities": { "input": false, "clipboard": false, "files": true, "screen": false } }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let store = TrustStore::load(&path);
+        assert!(store.is_trusted("pc-good"));
+        assert_eq!(store.fingerprint("pc-good"), Some("deadbeef"));
+        assert!(!store.is_trusted("pc-broken"), "invalid entry must be skipped, not trusted");
+        assert!(store.is_trusted("pc-other"));
+        assert!(store.allows_peer("pc-good"));
+        assert!(store.allows_peer("pc-other"));
+        // Saving after loading the surviving entries must not resurrect the bad one.
+        let save_path = dir.path().join("trust2.json");
+        store.save(&save_path).unwrap();
+        let reloaded = TrustStore::load(&save_path);
+        assert_eq!(reloaded.capabilities_map().len(), 2);
+        assert!(!reloaded.is_trusted("pc-broken"));
+    }
+
+    #[test]
+    fn corrupt_top_level_document_is_an_empty_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(TrustStore::load(&path).capabilities_map().is_empty());
+
+        std::fs::write(&path, r#"{"devices": []}"#).unwrap();
+        assert!(TrustStore::load(&path).capabilities_map().is_empty());
+    }
+
+    #[test]
+    fn invalid_ids_on_disk_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.json");
+        std::fs::write(
+            &path,
+            r#"{"devices":{"pc/../bad":{"capabilities":{"input":true}},"pc-ok":{"capabilities":{"input":true}}}}"#,
+        )
+        .unwrap();
+        let store = TrustStore::load(&path);
+        assert!(!store.is_trusted("pc/../bad"));
+        assert!(store.is_trusted("pc-ok"));
     }
 }
