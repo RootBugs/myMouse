@@ -152,32 +152,35 @@ fn input_stopped_path(config_dir: &std::path::Path) -> PathBuf {
     config_dir.join(INPUT_STOPPED_FILE)
 }
 
-/// Read persisted emergency-stop state. Missing/corrupt file = not stopped
-/// (never silently *enable* input on a read error; corrupt JSON treats as not
-/// stopped only because a fresh install must default to working input â€” an
-/// explicit stopped=true on disk is always honored).
+/// Read persisted emergency-stop state. Missing file = not stopped (fresh install).
+/// A corrupt/unreadable existing file fails CLOSED to stopped=true so a persisted
+/// emergency stop is never silently lost on respawn.
 pub(crate) fn load_input_stopped(config_dir: &std::path::Path) -> bool {
     match std::fs::read_to_string(input_stopped_path(config_dir)) {
         Ok(contents) => serde_json::from_str::<bool>(contents.trim())
-            .unwrap_or_else(|_| {
+            .ok()
+            .or_else(|| {
                 // Tolerate `{"stopped": true}` shape as well as bare `true`.
                 serde_json::from_str::<serde_json::Value>(&contents)
                     .ok()
-                    .and_then(|v| {
-                        v.get("stopped").and_then(Value::as_bool).or_else(|| v.as_bool())
-                    })
-                    .unwrap_or(false)
-            }),
-        Err(_) => false,
+                    .and_then(|v| v.get("stopped").and_then(Value::as_bool).or_else(|| v.as_bool()))
+            })
+            .unwrap_or(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+        Err(_) => true,
     }
 }
 
-/// Persist emergency-stop state atomically (tmp + rename). `stopInput` /
+/// Persist emergency-stop state atomically (unique tmp + rename). `stopInput` /
 /// `resumeInput` call this; a respawned backend re-applies it on startup.
 pub(crate) fn persist_input_stopped(config_dir: &std::path::Path, stopped: bool) -> io::Result<()> {
     std::fs::create_dir_all(config_dir)?;
     let path = input_stopped_path(config_dir);
-    let tmp = path.with_extension("tmp");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp = path.with_extension(format!("tmp-{}-{nonce}", std::process::id()));
     std::fs::write(&tmp, serde_json::to_string(&stopped).unwrap_or_else(|_| "false".into()))?;
     std::fs::rename(tmp, path)
 }
@@ -433,7 +436,10 @@ async fn handle_request(
                         );
                         st.trust.set_fingerprint(peer_id, fingerprint.clone());
                         let trust_path = st.config_dir.join("trust.json");
-                        let _ = st.trust.save(trust_path);
+                        if let Err(error) = st.trust.save(&trust_path) {
+                            st.trust.revoke(peer_id);
+                            return rpc_err(id, &format!("failed to persist trust store: {error}"));
+                        }
                         if let Ok(mut pins) = st.client_pins.write() {
                             pins.insert(fingerprint.clone(), peer_id.to_string());
                         };
@@ -448,10 +454,14 @@ async fn handle_request(
             let peer_id = params
                 .get("peerDeviceId")
                 .and_then(Value::as_str)
-                .unwrap_or("peer")
+                .unwrap_or("")
                 .to_string();
             if !is_valid_id(&peer_id) {
                 return rpc_err(id, "invalid peer device id");
+            }
+            let verified = params.get("verified").and_then(Value::as_bool).unwrap_or(false);
+            if !verified {
+                return rpc_err(id, "refusing unverified peer: confirm the fingerprint out of band before connecting");
             }
             let fingerprint = params
                 .get("fingerprint")
@@ -479,24 +489,26 @@ async fn handle_request(
                     {
                         return rpc_err(id, &format!("peer rejected handshake: {error}"));
                     }
-                    {
-                        let mut st = state.lock().unwrap();
-                        st.trust.grant_if_absent(
-                            &peer_id,
-                            Capabilities {
-                                input: true,
-                                clipboard: true,
-                                files: true,
-                                screen: false,
-                            },
-                        );
-                        st.trust.set_fingerprint(&peer_id, pinned.clone());
-                        if let Ok(mut pins) = st.client_pins.write() {
-                            pins.insert(pinned, peer_id.clone());
-                        };
-                        let trust_path = st.config_dir.join("trust.json");
-                        let _ = st.trust.save(trust_path);
+                    let mut st = state.lock().unwrap();
+                    st.trust.grant_if_absent(
+                        &peer_id,
+                        Capabilities {
+                            input: true,
+                            clipboard: true,
+                            files: true,
+                            screen: false,
+                        },
+                    );
+                    st.trust.set_fingerprint(&peer_id, pinned.clone());
+                    let trust_path = st.config_dir.join("trust.json");
+                    if let Err(error) = st.trust.save(&trust_path) {
+                        // Do not report a durable trusted peer when persistence failed.
+                        st.trust.revoke(&peer_id);
+                        return rpc_err(id, &format!("failed to persist trust store: {error}"));
                     }
+                    if let Ok(mut pins) = st.client_pins.write() {
+                        pins.insert(pinned, peer_id.clone());
+                    };
                     rpc_ok(id, json!({ "ok": true }))
                 }
                 Err(error) => rpc_err(id, &error),
@@ -591,7 +603,10 @@ async fn handle_request(
                 );
                 st.trust.set_fingerprint(peer_id, fingerprint.clone());
                 let trust_path = st.config_dir.join("trust.json");
-                let _ = st.trust.save(trust_path);
+                if let Err(error) = st.trust.save(&trust_path) {
+                    st.trust.revoke(peer_id);
+                    return rpc_err(id, &format!("failed to persist trust store: {error}"));
+                }
                 if let Ok(mut pins) = st.client_pins.write() {
                     pins.insert(fingerprint, peer_id.to_string());
                 };
@@ -647,30 +662,41 @@ async fn handle_request(
                 let matches = current.as_deref() == Some(peer_id);
                 matches
             };
-            {
+            let (save_result, config_dir) = {
                 let mut st = state.lock().unwrap();
                 st.trust.revoke(peer_id);
                 if let Ok(mut pins) = st.client_pins.write() {
                     pins.retain(|_, owner| owner != peer_id);
                 };
                 let trust_path = st.config_dir.join("trust.json");
-                let _ = st.trust.save(trust_path);
-            }
+                let save_result = st.trust.save(&trust_path);
+                (save_result, st.config_dir.clone())
+            };
             // Revoking a trusted peer must drop its live TLS session too.
             // Otherwise an already-armed handoff could keep forwarding to a
             // peer that is no longer trusted.
             network.disconnect_peer(peer_id).await;
+            let mut persisted_stop = None;
             if was_active {
                 network.set_input_enabled(false);
                 if let Ok(mut bridge) = state.lock().unwrap().input_bridge.lock() {
                     bridge.pause();
                 }
                 InputBridge::release_modifiers();
+                let persisted = persist_input_stopped(&config_dir, true);
+                persisted_stop = Some(persisted.is_ok());
                 emit(json!({
                     "notification": "inputState",
                     "enabled": false,
                     "message": "revoked peer disconnected; input returned to this PC",
+                    "persisted": persisted.is_ok(),
                 }));
+            }
+            if let Err(error) = save_result {
+                return rpc_err(id, &format!("device revoked in memory but trust store was not persisted: {error}"));
+            }
+            if let Some(false) = persisted_stop {
+                return rpc_err(id, "device revoked but emergency-stop state could not be persisted");
             }
             rpc_ok(id, json!({ "ok": true }));
         }
@@ -685,19 +711,24 @@ async fn handle_request(
                 files: params.get("files").and_then(Value::as_bool).unwrap_or(false),
                 screen: params.get("screen").and_then(Value::as_bool).unwrap_or(false),
             };
-            let updated = {
+            let (updated, saved) = {
                 let mut st = state.lock().unwrap();
                 let updated = st.trust.set_capabilities(peer_id, caps);
-                if updated {
+                let saved = if updated {
                     let trust_path = st.config_dir.join("trust.json");
-                    let _ = st.trust.save(trust_path);
-                }
-                updated
+                    Some(st.trust.save(&trust_path))
+                } else {
+                    None
+                };
+                (updated, saved)
             };
-            if updated {
-                rpc_ok(id, json!({ "ok": true }))
-            } else {
-                rpc_err(id, "unknown device")
+            if !updated {
+                return rpc_err(id, "unknown device");
+            }
+            match saved {
+                Some(Ok(())) => rpc_ok(id, json!({ "ok": true })),
+                Some(Err(error)) => rpc_err(id, &format!("capabilities changed in memory but trust store was not persisted: {error}")),
+                None => rpc_err(id, "unknown device"),
             }
         }
         "setLayout" => {
@@ -1228,9 +1259,15 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_stopped_file_falls_back_to_not_stopped() {
+    fn corrupt_stopped_file_fails_closed_to_stopped() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(INPUT_STOPPED_FILE), "not json").unwrap();
+        assert!(load_input_stopped(dir.path()));
+    }
+
+    #[test]
+    fn missing_stopped_file_defaults_to_input_enabled() {
+        let dir = tempfile::tempdir().unwrap();
         assert!(!load_input_stopped(dir.path()));
     }
 

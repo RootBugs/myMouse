@@ -74,8 +74,8 @@ contextBridge.exposeInMainWorld('mymouse', {
   offerFile: (path: string, peerDeviceId?: string) =>
     invokeSafe('offerFile', { path, peerDeviceId }, validateOfferFileResult, { ok: false }),
   sendClipboard: (text: string) => invokeSafe('sendClipboard', { text }, validateActionResult, { ok: false }),
-  connectPeer: (address: string, peerDeviceId: string, fingerprint: string) =>
-    invokeSafe('connectPeer', { address, peerDeviceId, fingerprint }, validateActionResult, { ok: false }),
+  connectPeer: (address: string, peerDeviceId: string, fingerprint: string, verified = true) =>
+    invokeSafe('connectPeer', { address, peerDeviceId, fingerprint, verified }, validateActionResult, { ok: false }),
   discoveredPeers: () =>
     invokeSafe('discoveredPeers', undefined, validateDiscoveredPeers, { ok: false, peers: [] }),
   pairDiscovered: (peerId: string, fingerprint: string, verified: boolean) =>

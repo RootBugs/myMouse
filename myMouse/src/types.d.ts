@@ -94,7 +94,7 @@ declare global {
       rejectTransfer: (transferId: string, reason?: string) => Promise<{ ok: boolean; error?: string }>;
       offerFile: (path: string, peerDeviceId?: string) => Promise<{ ok: boolean; offer?: unknown; error?: string }>;
       sendClipboard: (text: string) => Promise<{ ok: boolean; error?: string }>;
-      connectPeer: (address: string, peerDeviceId: string, fingerprint: string) => Promise<{ ok: boolean; error?: string }>;
+      connectPeer: (address: string, peerDeviceId: string, fingerprint: string, verified?: boolean) => Promise<{ ok: boolean; error?: string }>;
       discoveredPeers: () => Promise<{ ok: boolean; peers: DiscoveredPeer[] }>;
       pairDiscovered: (peerId: string, fingerprint: string, verified: boolean) =>
         Promise<{ ok: boolean; error?: string }>;
