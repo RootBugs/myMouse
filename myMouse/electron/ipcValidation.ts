@@ -121,7 +121,7 @@ export const DEFAULT_MAX_TRANSFER_BYTES = 100 * 1024 * 1024;
 export function parseClipboardSettings(value: unknown): ClipboardSettings {
   const obj = isPlainObject(value) ? value : {};
   const mode: ClipboardMode = obj.mode === 'cursor_scoped' ? 'cursor_scoped' : 'global';
-  return { enabled: obj.enabled !== false, mode };
+  return { enabled: obj.enabled === true, mode };
 }
 
 export function parseFileTransferSettings(value: unknown): FileTransferSettings {
