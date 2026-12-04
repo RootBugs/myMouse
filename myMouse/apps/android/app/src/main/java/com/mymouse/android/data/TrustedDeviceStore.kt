@@ -5,18 +5,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Local trusted device storage. Scaffold implementation uses SharedPreferences + JSON.
- * Production should use encrypted storage and align with the Rust bridge trust model.
+ * Local trusted device storage. Uses SharedPreferences + JSON.
+ *
+ * Persistence is fail-closed:
+ *  - a corrupt document yields an empty list instead of throwing,
+ *  - one malformed entry is skipped without discarding the other devices,
+ *  - a missing/non-boolean capability is never treated as granted,
+ *  - writes are committed synchronously (atomic) and a failed commit is raised.
  */
 class TrustedDeviceStore(context: Context) : TrustedDeviceSink {
     private val prefs = context.getSharedPreferences("mymouse_trust_store", Context.MODE_PRIVATE)
 
     fun list(): List<TrustedDevice> {
         val raw = prefs.getString(KEY_DEVICES, "[]") ?: "[]"
-        val arr = JSONArray(raw)
-        return (0 until arr.length()).mapNotNull { idx ->
-            runCatching { fromJson(arr.getJSONObject(idx)) }.getOrNull()
-        }.sortedBy { it.name }
+        return TrustStoreCodec.decode(raw)
     }
 
     /**
@@ -38,12 +40,76 @@ class TrustedDeviceStore(context: Context) : TrustedDeviceSink {
     fun get(deviceId: String): TrustedDevice? = list().firstOrNull { it.deviceId == deviceId }
 
     private fun save(devices: List<TrustedDevice>) {
-        val arr = JSONArray()
-        devices.forEach { arr.put(toJson(it)) }
-        prefs.edit().putString(KEY_DEVICES, arr.toString()).apply()
+        val committed = prefs.edit()
+            .putString(KEY_DEVICES, TrustStoreCodec.encode(devices))
+            .commit()
+        check(committed) { "failed to persist trusted device store" }
     }
 
-    private fun toJson(d: TrustedDevice): JSONObject = JSONObject().apply {
+    companion object {
+        private const val KEY_DEVICES = "trusted_devices"
+    }
+}
+
+/**
+ * Pure JSON codec, kept separate from [TrustedDeviceStore] so the fail-closed
+ * rules are unit-testable without an Android device.
+ */
+internal object TrustStoreCodec {
+
+    /** Mirrors the backend trust model: exact ids only, no sanitisation. */
+    fun isValidDeviceId(id: String): Boolean =
+        id.isNotEmpty() &&
+            id.length <= 128 &&
+            id.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-' }
+
+    /**
+     * Decode a stored document. A corrupt top-level document yields an empty
+     * list. Entries are decoded one by one; only malformed entries are dropped.
+     */
+    fun decode(raw: String): List<TrustedDevice> {
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length())
+            .mapNotNull { idx -> runCatching { fromJson(arr.getJSONObject(idx)) }.getOrNull() }
+            .sortedBy { it.name }
+    }
+
+    fun encode(devices: List<TrustedDevice>): String {
+        val arr = JSONArray()
+        devices.forEach { arr.put(toJson(it)) }
+        return arr.toString()
+    }
+
+    fun fromJson(o: JSONObject): TrustedDevice {
+        val id = o.opt("deviceId") as? String ?: throw IllegalArgumentException("deviceId must be a string")
+        require(isValidDeviceId(id)) { "invalid device id" }
+        val caps = when (val value = o.opt("capabilities")) {
+            null -> JSONObject()
+            is JSONObject -> value
+            else -> throw IllegalArgumentException("capabilities must be an object")
+        }
+        val fingerprint = if (o.has("fingerprint") && !o.isNull("fingerprint")) {
+            val raw = o.opt("fingerprint") as? String
+                ?: throw IllegalArgumentException("fingerprint must be a string")
+            raw.trim().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        return TrustedDevice(
+            deviceId = id,
+            name = o.optString("name", "").trim().takeIf { it.isNotEmpty() } ?: id,
+            fingerprint = fingerprint,
+            pairedAtUnixMs = o.optLong("pairedAtUnixMs", 0L),
+            capabilities = Capabilities(
+                input = caps.strictBoolean("input"),
+                clipboard = caps.strictBoolean("clipboard"),
+                files = caps.strictBoolean("files"),
+                screen = caps.strictBoolean("screen"),
+            ),
+        )
+    }
+
+    fun toJson(d: TrustedDevice): JSONObject = JSONObject().apply {
         put("deviceId", d.deviceId)
         put("name", d.name)
         put("fingerprint", d.fingerprint)
@@ -56,23 +122,6 @@ class TrustedDeviceStore(context: Context) : TrustedDeviceSink {
         })
     }
 
-    private fun fromJson(o: JSONObject): TrustedDevice {
-        val caps = o.optJSONObject("capabilities") ?: JSONObject()
-        return TrustedDevice(
-            deviceId = o.getString("deviceId"),
-            name = o.optString("name", o.getString("deviceId")),
-            fingerprint = if (o.has("fingerprint") && !o.isNull("fingerprint")) o.getString("fingerprint") else null,
-            pairedAtUnixMs = o.optLong("pairedAtUnixMs", System.currentTimeMillis()),
-            capabilities = Capabilities(
-                input = caps.optBoolean("input", true),
-                clipboard = caps.optBoolean("clipboard", true),
-                files = caps.optBoolean("files", true),
-                screen = caps.optBoolean("screen", true),
-            ),
-        )
-    }
-
-    companion object {
-        private const val KEY_DEVICES = "trusted_devices"
-    }
+    /** Only a real JSON boolean `true` counts as granted. */
+    private fun JSONObject.strictBoolean(key: String): Boolean = opt(key) == true
 }

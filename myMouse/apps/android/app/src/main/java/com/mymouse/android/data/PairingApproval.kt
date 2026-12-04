@@ -14,8 +14,14 @@ package com.mymouse.android.data
  */
 object PairingApproval {
 
-    /** Capabilities assigned to a newly approved pairing: current local defaults. */
-    fun currentCapabilities(): Capabilities = Capabilities()
+    /**
+     * Capabilities assigned to a newly approved pairing.
+     *
+     * This is an explicit full grant for the pairing path. Parsing a stored
+     * device still defaults to deny-all ([Capabilities] defaults), so a missing
+     * or malformed capability field never widens access.
+     */
+    fun currentCapabilities(): Capabilities = Capabilities.all()
 
     /**
      * Map a verified host approval into a [TrustedDevice].
