@@ -12,6 +12,7 @@ import {
   validateInputState,
   validateClipboardSettings,
   validateFileTransferSettings,
+  parseClipboardSettings,
   scrubNonFinite,
   isPlainObject,
 } from './ipcValidation';
@@ -99,7 +100,7 @@ describe('validateDevices', () => {
 describe('validateSettings', () => {
   it('returns safe defaults for malformed input', () => {
     const s = validateSettings(null);
-    expect(s.clipboard).toEqual({ enabled: true, mode: 'global' });
+    expect(s.clipboard).toEqual({ enabled: false, mode: 'global' });
     expect(s.file_transfer.max_transfer_bytes).toBeGreaterThan(0);
     expect(typeof s.file_transfer.save_dir).toBe('string');
     expect(typeof s.auto_reconnect).toBe('boolean');
@@ -196,13 +197,50 @@ describe('validateLocalIdentity', () => {
   });
 });
 
+describe('parseClipboardSettings', () => {
+  it('fail-closed: enabled is true only when explicitly true', () => {
+    expect(parseClipboardSettings({ enabled: true }).enabled).toBe(true);
+    expect(parseClipboardSettings({ enabled: true, mode: 'cursor_scoped' }).enabled).toBe(true);
+  });
+
+  it('missing/unknown enabled => disabled', () => {
+    expect(parseClipboardSettings({}).enabled).toBe(false);
+    expect(parseClipboardSettings({ mode: 'global' }).enabled).toBe(false);
+    expect(parseClipboardSettings({ enabled: false }).enabled).toBe(false);
+    expect(parseClipboardSettings({ enabled: 'x' }).enabled).toBe(false);
+    expect(parseClipboardSettings({ enabled: 1 }).enabled).toBe(false);
+    expect(parseClipboardSettings({ enabled: null }).enabled).toBe(false);
+    expect(parseClipboardSettings({ enabled: undefined }).enabled).toBe(false);
+    expect(parseClipboardSettings(null).enabled).toBe(false);
+    expect(parseClipboardSettings(undefined).enabled).toBe(false);
+    expect(parseClipboardSettings(42).enabled).toBe(false);
+    expect(parseClipboardSettings('enabled').enabled).toBe(false);
+    expect(parseClipboardSettings([]).enabled).toBe(false);
+  });
+
+  it('mode is non-security; unknown/missing mode falls back to global', () => {
+    expect(parseClipboardSettings({ enabled: true, mode: 'cursor_scoped' }).mode).toBe('cursor_scoped');
+    expect(parseClipboardSettings({ enabled: true, mode: 'global' }).mode).toBe('global');
+    expect(parseClipboardSettings({ enabled: true }).mode).toBe('global');
+    expect(parseClipboardSettings({ enabled: true, mode: 'nope' }).mode).toBe('global');
+  });
+});
+
+describe('validateSettings', () => {
+  it('fail-closed clipboard default for missing/malformed nested clipboard', () => {
+    expect(validateSettings({}).clipboard).toEqual({ enabled: false, mode: 'global' });
+    expect(validateSettings({ clipboard: { mode: 'global' } }).clipboard.enabled).toBe(false);
+    expect(validateSettings({ clipboard: 'x' }).clipboard.enabled).toBe(false);
+  });
+});
+
 describe('validateClipboardSettings', () => {
   it('requires ok boolean; validates nested', () => {
     expect(validateClipboardSettings(null)).toEqual({ ok: false });
     const r = validateClipboardSettings({ ok: true, settings: { enabled: false, mode: 'cursor_scoped' } });
     expect(r).toEqual({ ok: true, settings: { enabled: false, mode: 'cursor_scoped' } });
     const bad = validateClipboardSettings({ ok: true, settings: { enabled: 'x', mode: 'nope' } });
-    expect(bad.settings).toEqual({ enabled: true, mode: 'global' });
+    expect(bad.settings).toEqual({ enabled: false, mode: 'global' });
   });
 });
 

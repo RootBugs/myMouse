@@ -129,7 +129,7 @@ describe('preload bridge: runtime validation (finding 5, no NaN / blank screen)'
     const res = (await api.getSettings()) as { ok: boolean; settings: { clipboard: { enabled: boolean; mode: string }; file_transfer: { max_transfer_bytes: number } } };
     expect(res.ok).toBe(true);
     expect(res.settings.clipboard.mode).toBe('global');
-    expect(res.settings.clipboard.enabled).toBe(true);
+    expect(res.settings.clipboard.enabled).toBe(false);
     expect(Number.isFinite(res.settings.file_transfer.max_transfer_bytes)).toBe(true);
     expect(res.settings.file_transfer.max_transfer_bytes).toBeGreaterThan(0);
   });
