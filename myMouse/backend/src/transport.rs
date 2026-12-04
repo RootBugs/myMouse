@@ -328,15 +328,28 @@ async fn write_frame<S: AsyncWrite + Unpin>(stream: &mut S, message: &Message) -
     Ok(())
 }
 
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> TransportResult<Message> {
+    read_frame_with_timeout(stream, READ_TIMEOUT).await
+}
+
+async fn read_frame_with_timeout<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    timeout: std::time::Duration,
+) -> TransportResult<Message> {
     let mut header = [0u8; 4];
-    stream.read_exact(&mut header).await?;
+    tokio::time::timeout(timeout, stream.read_exact(&mut header))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "peer read timed out"))??;
     let length = u32::from_be_bytes(header) as usize;
     if length == 0 || length > MAX_FRAME_LEN {
         return Err("invalid frame length".into());
     }
     let mut payload = vec![0u8; length];
-    stream.read_exact(&mut payload).await?;
+    tokio::time::timeout(timeout, stream.read_exact(&mut payload))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "peer read timed out"))??;
     mymouse_protocol::decode(&payload).map_err(Into::into)
 }
 
@@ -525,6 +538,25 @@ mod tests {
         assert!(
             result.is_err(),
             "an encoded frame above the 1 MiB cap must fail before it is written"
+        );
+    }
+
+    #[tokio::test]
+    async fn silent_peer_read_times_out_instead_of_hanging_forever() {
+        // A peer that stops sending frames (silent Wi-Fi drop) must fail the
+        // read so its connection is torn down instead of leaving a dead peer
+        // connected indefinitely.
+        let (_writer, mut reader) = tokio::io::duplex(64);
+        let result = read_frame_with_timeout(
+            &mut reader,
+            std::time::Duration::from_millis(50),
+        )
+        .await;
+
+        let error = result.expect_err("a silent peer must not block forever");
+        assert!(
+            error.to_string().contains("timed out"),
+            "expected a read timeout, got: {error}"
         );
     }
 }

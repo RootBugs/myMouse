@@ -367,8 +367,9 @@ impl PeerRuntimeHandle {
             })
             .is_ok()
         {
-            // Bounded: a wedged runtime must not hang disconnect forever.
-            let _ = tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx);
+            // Bounded: actually await the ack so revocation cannot proceed
+            // while a dead peer's connection is still live.
+            let _ = tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx).await;
         }
     }
 

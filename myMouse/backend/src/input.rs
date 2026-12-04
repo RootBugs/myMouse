@@ -676,7 +676,7 @@ impl InputBridge {
             if topology.handoff_target.is_none() {
                 if let CapturedEvent::MouseMove { x, y } = &event {
                     if *x >= 0 && *y >= 0 {
-                        let crossing = topology.layout.read().unwrap().cross_from_index(
+                        let crossing = topology.layout.read().unwrap_or_else(|p| p.into_inner()).cross_from_index(
                             &topology.local_device_id,
                             topology.monitor_index,
                             *x as u32,
@@ -1018,7 +1018,9 @@ mod win {
 
                 if let Some(event) = event {
                     if let Some(bridge) = BRIDGE.get() {
-                        let mut bridge = bridge.lock().unwrap();
+                        let Ok(mut bridge) = bridge.lock() else {
+                            return CallNextHookEx(None, code, wparam, lparam);
+                        };
                         if bridge.handle(event) {
                             return LRESULT(1);
                         }
@@ -1094,7 +1096,9 @@ mod win {
                 };
                 if let Some(event) = event {
                     if let Some(bridge) = BRIDGE.get() {
-                        let mut bridge = bridge.lock().unwrap();
+                        let Ok(mut bridge) = bridge.lock() else {
+                            return CallNextHookEx(None, code, wparam, lparam);
+                        };
                         if bridge.handle(event) {
                             return LRESULT(1);
                         }
@@ -1124,7 +1128,9 @@ mod win {
                     let _ = UnhookWindowsHookEx(keyboard);
                     return;
                 };
-                *HOOKS.lock().unwrap() = vec![keyboard.0 as isize, mouse.0 as isize];
+                if let Ok(mut hooks) = HOOKS.lock() {
+                    *hooks = vec![keyboard.0 as isize, mouse.0 as isize];
+                }
                 let _guard = HookGuard(vec![keyboard.0 as isize, mouse.0 as isize]);
 
                 let mut message = MSG::default();
@@ -1174,6 +1180,10 @@ mod win {
 
     pub(super) fn inject(event: &CapturedEvent) {
         let mut inputs: Vec<INPUT> = Vec::new();
+        // Hold the tracker lock across state updates + SendInput so concurrent
+        // inject/release calls cannot interleave tracker state with actual
+        // injected input (which could leave keys/buttons stuck).
+        let mut tracker = injected().lock().unwrap_or_else(|p| p.into_inner());
         match event {
             CapturedEvent::Key {
                 key,
@@ -1191,13 +1201,10 @@ mod win {
                     let was = current & bit != 0;
                     let now = desired & bit != 0;
                     if was != now {
-                        {
-                            let mut tracker = injected().lock().unwrap();
-                            if now {
-                                tracker.note_key_down(vk as u16);
-                            } else {
-                                tracker.note_key_up(vk as u16);
-                            }
+                        if now {
+                            tracker.note_key_down(vk as u16);
+                        } else {
+                            tracker.note_key_up(vk as u16);
                         }
                         inputs.push(key_input(vk as u16, now));
                     }
@@ -1206,13 +1213,10 @@ mod win {
                 // them again would release them immediately.
                 let vk = super::virtual_key(key);
                 if vk != 0 && !matches!(key.as_str(), "Ctrl" | "Alt" | "Shift") {
-                    {
-                        let mut tracker = injected().lock().unwrap();
-                        if *down {
-                            tracker.note_key_down(vk);
-                        } else {
-                            tracker.note_key_up(vk);
-                        }
+                    if *down {
+                        tracker.note_key_down(vk);
+                    } else {
+                        tracker.note_key_up(vk);
                     }
                     inputs.push(key_input(vk, *down));
                 }
@@ -1222,13 +1226,10 @@ mod win {
                 inputs.push(absolute_move(*x, *y));
             }
             CapturedEvent::MouseButton { button, down, x, y } => {
-                {
-                    let mut tracker = injected().lock().unwrap();
-                    if *down {
-                        tracker.note_button_down(*button);
-                    } else {
-                        tracker.note_button_up(*button);
-                    }
+                if *down {
+                    tracker.note_button_down(*button);
+                } else {
+                    tracker.note_button_up(*button);
                 }
                 inputs.push(absolute_move(*x, *y));
                 let mut input = INPUT::default();
@@ -1264,10 +1265,13 @@ mod win {
             }
         }
         if !inputs.is_empty() {
-            unsafe {
-                let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            let expected = inputs.len() as u32;
+            let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+            if sent != expected {
+                eprintln!("mymouse: SendInput sent {sent}/{expected} events");
             }
         }
+        drop(tracker);
     }
 
     /// Release modifier keys without synthesising any character. Used when
@@ -1301,7 +1305,7 @@ mod win {
         let Some(release) = event.injected_release_target() else {
             return false;
         };
-        let mut tracker = injected().lock().unwrap();
+        let mut tracker = injected().lock().unwrap_or_else(|p| p.into_inner());
         let removed = match release {
             InjectedRelease::Key(vk) => tracker.contains_key(vk) && {
                 tracker.note_key_up(vk);
@@ -1315,8 +1319,8 @@ mod win {
         if !removed {
             return false;
         }
-        drop(tracker);
-        // We removed it from tracking above; synthesize the matching release.
+        // Keep the tracker lock held across SendInput so a concurrent inject
+        // cannot interleave with this release (stuck-key race, F1).
         let mut inputs: Vec<INPUT> = Vec::new();
         match release {
             InjectedRelease::Key(vk) => inputs.push(key_input(vk, false)),
@@ -1348,17 +1352,13 @@ mod win {
     /// Release every key/button this process injected and report whether any
     /// held input was found. Used by the peer-liveness watchdog.
     pub(super) fn release_all_injected() -> bool {
-        let releases = {
-            let mut tracker = injected().lock().unwrap();
-            if tracker.is_empty() {
-                Vec::new()
-            } else {
-                tracker.clear()
-            }
-        };
-        if releases.is_empty() {
+        // Hold the tracker lock across SendInput so a concurrent inject cannot
+        // interleave with the release and leave a stuck key (F1).
+        let mut tracker = injected().lock().unwrap_or_else(|p| p.into_inner());
+        if tracker.is_empty() {
             return false;
         }
+        let releases = tracker.clear();
         TARGET_MODIFIERS.store(0, Ordering::SeqCst);
 
         let mut inputs = Vec::with_capacity(releases.len());
@@ -1392,7 +1392,8 @@ mod win {
     }
 
     pub(super) fn stop_hooks() {
-        for hook in HOOKS.lock().unwrap().drain(..) {
+        let hooks = HOOKS.lock().unwrap_or_else(|p| p.into_inner()).drain(..).collect::<Vec<_>>();
+        for hook in hooks {
             unsafe {
                 let _ = UnhookWindowsHookEx(HHOOK(hook as *mut c_void));
             }
