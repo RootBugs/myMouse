@@ -31,8 +31,8 @@ class PairingApprovalTest {
         assertEquals("Karan's PC", device.name)
         assertEquals(fp, device.fingerprint)
         assertEquals(1_700_000_000_000L, device.pairedAtUnixMs)
-        // current local defaults
-        assertEquals(Capabilities(), device.capabilities)
+        // explicit full grant for a newly approved pairing
+        assertEquals(Capabilities.all(), device.capabilities)
         assertTrue(device.capabilities.input)
         assertTrue(device.capabilities.clipboard)
         assertTrue(device.capabilities.files)
@@ -55,7 +55,7 @@ class PairingApprovalTest {
         assertEquals(persisted, sink.upserts.single())
         assertEquals("host-peer-123", sink.upserts.single().deviceId)
         assertEquals(fp, sink.upserts.single().fingerprint)
-        assertEquals(Capabilities(), sink.upserts.single().capabilities)
+        assertEquals(Capabilities.all(), sink.upserts.single().capabilities)
     }
 
     @Test
