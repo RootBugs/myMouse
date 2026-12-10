@@ -310,7 +310,18 @@ pub struct PeerStream {
     peer_fingerprint: Option<String>,
 }
 
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 async fn write_frame<S: AsyncWrite + Unpin>(stream: &mut S, message: &Message) -> TransportResult<()> {
+    write_frame_with_timeout(stream, message, WRITE_TIMEOUT).await
+}
+
+async fn write_frame_with_timeout<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    message: &Message,
+    timeout: std::time::Duration,
+) -> TransportResult<()> {
     let payload = mymouse_protocol::encode(message);
     if payload.len() > MAX_FRAME_LEN {
         return Err(Box::new(io::Error::new(
@@ -322,13 +333,16 @@ async fn write_frame<S: AsyncWrite + Unpin>(stream: &mut S, message: &Message) -
         )));
     }
     let length = payload.len() as u32;
-    stream.write_all(&length.to_be_bytes()).await?;
-    stream.write_all(&payload).await?;
-    stream.flush().await?;
+    tokio::time::timeout(timeout, async {
+        stream.write_all(&length.to_be_bytes()).await?;
+        stream.write_all(&payload).await?;
+        stream.flush().await?;
+        Ok::<(), io::Error>(())
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "peer write timed out"))??;
     Ok(())
 }
-
-const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> TransportResult<Message> {
     read_frame_with_timeout(stream, READ_TIMEOUT).await
@@ -538,6 +552,52 @@ mod tests {
         assert!(
             result.is_err(),
             "an encoded frame above the 1 MiB cap must fail before it is written"
+        );
+    }
+
+    #[tokio::test]
+    async fn stalled_peer_write_times_out_instead_of_hanging_forever() {
+        // A peer that stops draining its socket (dead Wi-Fi / suspended host)
+        // must fail the write so the writer task exits instead of blocking the
+        // runtime indefinitely on a full TCP send buffer.
+        struct Stalled;
+        impl tokio::io::AsyncWrite for Stalled {
+            fn poll_write(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                _buf: &[u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                std::task::Poll::Pending
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Pending
+            }
+            fn poll_shutdown(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Pending
+            }
+        }
+
+        let message = Message::Status {
+            connected: true,
+            devices: vec![],
+        };
+        let result = write_frame_with_timeout(
+            &mut Stalled,
+            &message,
+            std::time::Duration::from_millis(50),
+        )
+        .await;
+
+        let error = result.expect_err("a stalled peer must not block writes forever");
+        assert!(
+            error.to_string().contains("timed out"),
+            "expected a write timeout, got: {error}"
         );
     }
 
