@@ -1,5 +1,11 @@
 # myMouse engineering roadmap
 
+> **Superseded (2026-12-15):** the canonical roadmap is now
+> [`docs/IMPLEMENTATION_ROADMAP.md`](IMPLEMENTATION_ROADMAP.md) (milestones with exit
+> criteria), driven by the live defect log in
+> [`docs/audit/INITIAL_AUDIT.md`](audit/INITIAL_AUDIT.md) §12. This file is kept as the
+> 2026-11-27 snapshot.
+
 Last updated: 2026-11-27. This ranks gaps found by reading the source, tests
 and the existing Phase 1 audit. Status labels are deliberately narrow:
 **implemented**, **unit-tested**, **harness-tested**, **physically tested**, or

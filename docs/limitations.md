@@ -1,5 +1,10 @@
 # myMouse — known limitations
 
+> **Superseded (2026-12-15):** the canonical, audit-linked limitations list is now
+> [`docs/KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), which also records the verification
+> limits and tracks each item against the defect log. This file is kept as the
+> 2026-11-27 snapshot.
+
 Last accuracy pass: 2026-11-27. Scope statements below distinguish what was
 **verified on this Windows host** from what is only source-complete. See
 [phase1-audit.md](phase1-audit.md) for the full status inventory.

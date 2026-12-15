@@ -218,7 +218,7 @@ disconnects, and only 16 incoming transfers can be active at a time.
 
 ## Known limitations
 
-See [docs/limitations.md](../docs/limitations.md). In short:
+See [docs/KNOWN_LIMITATIONS.md](../docs/KNOWN_LIMITATIONS.md). In short:
 
 - No injection into UAC prompts, the secure desktop, or locked sessions.
 - Clipboard/file delivery is verified between two processes in test mode; no

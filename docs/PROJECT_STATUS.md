@@ -1,0 +1,60 @@
+# myMouse — Project status
+
+**Date:** 2026-12-15 · **Commit:** `b709682` · **Branch:** `bot/integrated` · **License:** Apache-2.0
+
+## What this is
+
+myMouse is a local-first, open-source software KVM: one machine injects keyboard/mouse input
+into another over the LAN, with clipboard and file transfer, built on pinned mutual TLS 1.3.
+It is developed independently — no dependency on, and no copied source/branding/protocol from,
+any other KVM project.
+
+## Where it stands (honest summary)
+
+| Dimension | State |
+|---|---|
+| Core Windows↔Windows KVM (pairing, trust, TLS, input, clipboard, files) | **Implemented and tested in a controlled environment** (loopback two-instance harness + 150 backend / 11 protocol / 112 frontend / 34 bridge tests, all green 2026-12-15) |
+| Hardware-verified | **None** — no two-PC, no device, no Mac run has ever happened (see `KNOWN_LIMITATIONS.md` §1) |
+| Platforms | Windows: functional core · Android: builds, bridge tests pass, no device run · macOS: scaffold only, never compiled here |
+| Release engineering | Clean-clone build verified (D-01), NSIS installer builds, CI workflow written (all commands locally verified — the workflow has not yet run on GitHub) |
+| Security posture | Pinned mutual TLS, trust-before-Hello gate, fail-closed emergency stop, supply-chain gates (`deny.toml` + npm audit) green; threat model documented; **no replay protection yet, no code signing yet** |
+| Open defects | Audit `docs/audit/INITIAL_AUDIT.md`: D-05, D-07, D-08, D-11, D-12, D-13, D-17, D-18 open; D-19 partially open (dev-dep bumps) |
+
+## What was accomplished in this hardening effort (2026-12-15)
+
+All on branch `bot/integrated`, each verified before commit:
+
+| Commit | Item |
+|---|---|
+| `e5767a1` | Initial audit: D-01…D-18 with evidence + remediation plan (§12) |
+| `4f8c59c` | **D-01** build determinism: rustls without aws-lc, no tracked `.cargo/config.toml`, 3-target build verified |
+| `98587b0` | Docs: single `docs/` tree, corrected Android/gradlew claims, superseded banners |
+| `c4297eb` | **D-04** LICENSE (Apache-2.0), `SECURITY.md`, ADR-0001 |
+| `60fb013` | **D-10** Android default port 45552 → 24800 (all paths), bridge 34 tests + APK verified |
+| `d8b9a00` | **D-16** macOS no longer writes a fake trust entry (uncompiled — no Swift toolchain) |
+| `66be0a4` | **D-14** no silent failures: settings/stop/clipboard-write results surfaced (`persisted`, `applied`), test that encoded the bug corrected |
+| `0560a3b` | **D-06** one mechanical `cargo fmt` pass — all three crates `--check` green |
+| `7090e21` | **D-19** serde/serde_json/pin-project-lite security bumps (3 RUSTSEC vulns cleared), npm audit fix (prod vulns stay 0) |
+| `1cf07ca` | **CI**: 7-job GitHub Actions workflow + `deny.toml` supply-chain gates + `license` fields; all gates verified green locally |
+| `ce433a6` | **P1 9/10**: `FEATURE_VERIFICATION_MATRIX.md` (three-state) + `THREAT_MODEL.md` |
+| `b709682` | **D-15**: `// SAFETY:` on all 18 `unsafe` sites; release-path `SendInput` short counts logged |
+
+## Next up (plan: `docs/audit/INITIAL_AUDIT.md` §12)
+
+1. **Required docs:** `ARCHITECTURE.md`, `IMPLEMENTATION_ROADMAP.md` (this file and
+   `KNOWN_LIMITATIONS.md` done).
+2. **P1 12:** Cargo workspace (3 crates → one command) — requires coordinated updates to
+   installer/scripts/package.json/CI paths and full dist re-verification.
+3. **P1 8b:** devDependency major bumps to clear the 22 remaining npm audit findings.
+4. **Open-source prep:** CONTRIBUTING / CODE_OF_CONDUCT / CHANGELOG, `.github` issue+PR
+   templates, README rewrite, THIRD-PARTY-NOTICES, and the first push that actually runs CI.
+5. **Defects:** D-05, D-07 (benchmark stale), D-08, D-11, D-12, D-13, D-17, D-18; then
+   P2 product work (return-to-local + DPI, replay protection, transfer history).
+6. **Field verification:** two physical PCs, Android device, macOS build — the only way any
+   row reaches the *Hardware-verified* state.
+
+## How to read any status claim in this repo
+
+Three states only, never mixed: **Implemented** (code exists) · **Tested (controlled)** (a
+command was run and passed here) · **Hardware-verified** (exercised on separate physical
+devices). Per-feature detail: `docs/testing/FEATURE_VERIFICATION_MATRIX.md`.

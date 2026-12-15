@@ -439,6 +439,10 @@ crates.
 8. **Cross-language protocol compatibility suite** (Rust ↔ Kotlin ↔ Swift): Rust↔Kotlin has
    golden vectors; **Swift has no codec at all**.
 9. **macOS build/test**, **Android instrumented tests**, **physical two-PC testing**.
+10. ~~Required status documents~~ **Added 2026-12-15:** `docs/ARCHITECTURE.md`,
+    `docs/IMPLEMENTATION_ROADMAP.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/PROJECT_STATUS.md`
+    (the older `limitations.md` / `product-roadmap.md` now carry superseded banners pointing
+    at them; README link updated).
 
 ---
 
