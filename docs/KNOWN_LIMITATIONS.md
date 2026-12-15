@@ -60,9 +60,19 @@ evidence), `docs/security/THREAT_MODEL.md` (security gaps), `docs/audit/INITIAL_
 
 - **bincode is unmaintained** (RUSTSEC-2025-0141) — it *is* the frozen protocol-v2 wire
   format; replacing it is a protocol change, not a patch. Documented ignore in `deny.toml`.
-- **22 npm dev-dependency advisories** (3 critical, 8 high, 11 moderate) remain in
-  build/test tooling (electron-builder chain, vite, vitest, cross-spawn) and need major
-  version bumps. **Production dependencies: 0 vulnerabilities.** Tracked as D-19 / §12 8b.
+- **8 moderate npm dev-dependency advisories remain, all rooted in a single `glob@7`
+  advisory** (GHSA-c6wh-w8c3-cv3g), reached only through `temp@0.9.4 → rimraf@2.6.3`
+  inside `electron-winstaller` — the Squirrel.Windows packaging path, which myMouse never
+  executes (its only Windows target is NSIS). `temp` is abandoned at 0.9.4 and still pins
+  `rimraf ~2.6`, so no upstream fix exists; force-overriding `glob`/`rimraf` to patched
+  majors would break their callback APIs, so this is a documented acceptance, not an
+  oversight. The other **14 of the original 22** findings were cleared on 2026-12-15 by
+  major bumps without `--force` — electron-builder 24→26.18.1, vitest 2→5.1.2, vite
+  5→8.4.3, @vitejs/plugin-react 4→6.3.1 — plus scoped `overrides` (`@electron/asar`
+  3→4.3.4, `tar` 7→8.1.8, `minimatch` 9/10→11.0.13), each step re-verified with the full
+  suite (vitest 112, `tsc`+vite build, NSIS dist + `verify.ps1`, two-instance smoke — all
+  exit 0). **Production dependencies: 0 vulnerabilities** (`npm audit --omit=dev` exit 0).
+  Tracked as D-19 / §12 8b.
 - **Clippy is warn-only** — a dead-code backlog exists; `-D warnings` is not yet enabled
   (audit §7).
 

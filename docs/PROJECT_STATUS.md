@@ -50,7 +50,9 @@ All on branch `bot/integrated`, each verified before commit:
    `PROJECT_STATUS.md`~~ **Done 2026-12-15.**
 2. ~~**P1 12:** Cargo workspace~~ **Done 2026-12-15** — one lock + one `target/`, all path
    references updated, full verification re-run (see the commit ledger above).
-3. **P1 8b:** devDependency major bumps to clear the 22 remaining npm audit findings.
+3. ~~**P1 8b:** devDependency major bumps to clear the 22 remaining npm audit findings~~
+   **Done 2026-12-15** — 22 → 8 moderate (0 high/critical); the 8 are one root cause in a
+   never-built packaging path, documented in `docs/KNOWN_LIMITATIONS.md` §4.
 4. ~~**Open-source prep:** CONTRIBUTING / CODE_OF_CONDUCT / CHANGELOG, `.github` issue+PR
    templates, THIRD-PARTY-NOTICES~~ **Done 2026-12-15** (`eafb66b`) — remaining: the first
    push that actually runs the CI workflow on GitHub.

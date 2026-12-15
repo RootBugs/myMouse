@@ -20,7 +20,7 @@
 | D-03 (android README "wrapper is a placeholder") | **Fixed** — wrapper claims corrected to match the git index |
 | D-09 (dual docs trees) | **Fixed** — single repo-root `docs/` tree; links + `benchmark.ps1` report path updated |
 | D-04 (no license/SECURITY/CI) | **Mostly fixed** — `LICENSE` (Apache-2.0, canonical text), `SECURITY.md`, `docs/adr/0001-license-selection.md`, **and CI** (`.github/workflows/ci.yml`: fmt, clippy, cargo test ×3, typecheck+vitest, Android build+JVM tests, cargo-deny+license gates, Windows artifact validation, informational macOS job) added 2026-12-15; CONTRIBUTING/CODE_OF_CONDUCT/CHANGELOG, issue+PR templates added in `eafb66b`. **Still open:** the first push that actually runs the workflow on GitHub |
-| D-19 (dependency vulns / maintenance status) | **Gated & mostly fixed** — serde_json →1.0.157 (3 RUSTSEC vulns gone), serde →1.0.230 + pin-project-lite →0.2.19 (yanked gone), `license` fields added to all 3 Cargo.toml, `deny.toml` + CI gates in place; **open:** bincode unmaintained (documented ignore), 22 npm **dev**-dependency vulns needing major bumps (prod: 0) |
+| D-19 (dependency vulns / maintenance status) | **Gated & mostly fixed** — serde_json →1.0.157 (3 RUSTSEC vulns gone), serde →1.0.230 + pin-project-lite →0.2.19 (yanked gone), `license` fields added to all 3 Cargo.toml, `deny.toml` + CI gates in place; npm **dev** findings 22 → **8 moderate** (P1 8b: electron-builder 26.18.1, vitest 5.1.2, vite 8.4.3, plugin-react 6.3.1 + scoped overrides; the 8 share one root — `glob@7` in the never-executed Squirrel.Windows path, no upstream fix, documented in KNOWN_LIMITATIONS §4); prod: 0. **Still open:** bincode unmaintained (documented ignore) |
 | D-10 (Android default port 45552 vs backend 24800) | **Fixed & verified** — defaults aligned to **24800** in `BridgeContracts.kt`, `activity_pairing.xml`, `shared/android-bridge/src/discovery.rs`; android-bridge **34 tests pass**, Android `assembleDebug` BUILD SUCCESSFUL + 13 JVM tests (2026-12-15). Also corrected this audit's earlier wrong claim that the QR path carried the port — it does not (`pairing_uri()` has no `port=`) |
 | D-16 (macOS scaffold writes fake trust entry) | **Fixed (code change only)** — `AppModel.approvePairing()` no longer persists a placeholder `TrustedPeer`; **not compiled here** (no Swift toolchain on this host) — needs `swift build`/`swift test` on a Mac |
 | D-14 (swallowed save/persist/OS-write failures) | **Fixed & verified** — settings RPCs and the F2 emergency-stop notification now report `persisted: <bool>` and log failures; `clipboardUpdate.applied` reflects the real `clipboard::os::write()` result; the two-instance test's `applied == true` assertion (which encoded the bug) corrected to `false` for test mode; 150 backend tests green (2026-12-15) |
@@ -597,9 +597,17 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
    becomes a required status check in branch protection once available; branch protection is
    configured on GitHub, not in YAML).
 8. ~~D-06: one `cargo fmt` pass~~ **Done 2026-12-15** (19 files, tests re-run green).
-8b. **D-19 follow-up:** upgrade devDependencies to clear the remaining 22 `npm audit` findings
-   (major bumps of electron-builder/vite/vitest tooling — no `--force`; each bump re-runs the
-   full suite). Prod dependencies are already at 0 findings.
+8b. ~~**D-19 follow-up:** upgrade devDependencies to clear the remaining 22 `npm audit`
+   findings~~ **Done 2026-12-15** — electron-builder 24→26.18.1, vitest 2→5.1.2, vite
+   5→8.4.3, @vitejs/plugin-react 4→6.3.1 (no `--force` at any step), plus scoped
+   `overrides` (`@electron/asar` →4.3.4, `tar` →^8.1.8, `minimatch` →^11.0.13 under
+   `app-builder-lib`/`@electron/universal`). Result: **22 → 8 moderate, 0 high, 0
+   critical**; the remaining 8 share one root cause (`glob@7` via the abandoned
+   `temp`/`rimraf` chain inside `electron-winstaller` — Squirrel.Windows only, never
+   executed by the NSIS-only build; no upstream fix exists) and are documented in
+   `docs/KNOWN_LIMITATIONS.md` §4. Full suite re-verified after the bumps: vitest
+   112/112, `tsc`+vite build, NSIS dist + `installer/verify.ps1`, two-instance smoke —
+   all exit 0; `npm audit --omit=dev` exit 0 (prod clean).
 9. ~~`docs/testing/FEATURE_VERIFICATION_MATRIX.md` with the three-state model~~ **Done 2026-12-15.**
 10. ~~`docs/security/THREAT_MODEL.md`~~ **Done 2026-12-15.**
 11. ~~D-15: `// SAFETY:` comments on every `unsafe` block.~~ **Done 2026-12-15** (all 18

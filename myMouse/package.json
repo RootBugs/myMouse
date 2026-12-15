@@ -36,7 +36,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "signAndEditExecutable": false
@@ -54,21 +56,30 @@
     "@types/node": "^24.19.4",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
-    "@vitejs/plugin-react": "^4.3.4",
+    "@vitejs/plugin-react": "^6.3.1",
     "electron": "45.6.1",
-    "electron-builder": "^24.13.3",
+    "electron-builder": "^26.18.0",
     "jsdom": "^25.0.1",
     "typescript": "^5.7.2",
-    "vite": "^5.4.11",
-    "vitest": "^2.1.8"
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
+  "overrides": {
+    "@electron/asar": "^4.3.4",
+    "tar": "^8.1.8",
+    "app-builder-lib": {
+      "minimatch": "^11.0.13"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.13"
+    }
+  },
   "allowScripts": {
-    "electron@45.6.1": true,
-    "esbuild@0.21.5": true
+    "electron@45.6.1": true
   }
 }
