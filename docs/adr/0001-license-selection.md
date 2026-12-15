@@ -46,10 +46,15 @@ dependency graph. Android-side tooling (AGP, Kotlin, Gradle) is
 Apache-2.0; JUnit (EPL-1.0) is **test-scope only** and does not affect
 distribution.
 
-**Honest limit:** this inventory covers *direct* dependencies only, verified
-from files present on this host. A full transitive scan
-(`cargo-deny` / `license-checker`) is a planned CI task (audit §12 P1) and
-has not been run yet.
+**Scope note:** this inventory covers *direct* dependencies only, verified
+from files present on this host. A full **transitive** scan has since been
+run (2026-12-15): `cargo-deny` 0.22.3 with the root `deny.toml` passes
+advisories / bans / licenses / sources on all three crates (the allowlist
+above is what it enforces), and `npm audit --omit=dev` reports **0
+production vulnerabilities**. Remaining known items are recorded as audit
+finding D-19: bincode is unmaintained (documented ignore — it is the
+frozen v2 wire format) and 22 *dev*-dependency npm advisories await major
+version bumps.
 
 ## Consequences
 

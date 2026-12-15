@@ -1,0 +1,70 @@
+# cargo-deny configuration for myMouse.
+#
+# Added together with CI (2026-12-15). The license decision itself is
+# recorded in docs/adr/0001-license-selection.md; this file enforces it.
+#
+# Usage (from the repository root, one run per independent crate — the
+# repository is NOT a Cargo workspace):
+#   cargo deny --config deny.toml --manifest-path myMouse/backend/Cargo.toml check
+#   cargo deny --config deny.toml --manifest-path myMouse/shared/protocol/Cargo.toml check
+#   cargo deny --config deny.toml --manifest-path myMouse/shared/android-bridge/Cargo.toml check
+
+[graph]
+# Only the target triples we actually build are part of the graph. This is
+# not a way to hide licenses: it accurately scopes "what ships". Example —
+# getrandom pulls r-efi (LGPL-2.1-or-later) only for UEFI targets, which
+# this project never builds, so it is pruned. Adding a target triple here
+# can introduce new licenses: update docs/adr/0001-license-selection.md
+# BEFORE adding one.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "i686-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-pc-windows-gnu",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+]
+
+[advisories]
+version = 2
+# Yanked != vulnerable: a yanked version stays pinned in Cargo.lock and
+# remains downloadable; cargo-deny's advisory *vulnerability* check stays
+# at its default (deny). Warn keeps CI green when a third party retroactively
+# yanks a release while still surfacing it in the log.
+yanked = "warn"
+ignore = [
+    # bincode 1.3.3 is the wire format of protocol v2 (fixint little-endian,
+    # verified by shared/protocol tests). "Unmaintained" is a maintenance
+    # status, not a vulnerability: there is no RUSTSEC vulnerability entry
+    # for it. Replacing it would change the on-wire format and is tracked
+    # as a product decision in docs/audit/INITIAL_AUDIT.md (D-19).
+    { id = "RUSTSEC-2025-0141", reason = "bincode is the frozen v2 wire format; replacing it is a protocol change, not a patch. No known vulnerability." },
+]
+
+[licenses]
+version = 2
+# Explicit allowlist = the permissive set from ADR-0001. Anything else
+# (notably any copyleft: GPL/LGPL/MPL/AGPL) fails the check and requires
+# an ADR update BEFORE the dependency may be added.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0 WITH LLVM-exception",
+    "Unicode-3.0",
+    "Unlicense",
+]
+
+[bans]
+multiple-versions = "warn"
+# No `1.*`-style version wildcards in dependencies: builds must be
+# reproducible from Cargo.lock.
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

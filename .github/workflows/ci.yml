@@ -1,0 +1,208 @@
+# myMouse continuous integration.
+#
+# Design notes (audit §12 P1):
+# - Only official `actions/*` are used and toolchains come from the runner
+#   images: a security-sensitive project should not add third-party CI
+#   actions it does not need.
+# - The repository is NOT a Cargo workspace: backend, shared/protocol and
+#   shared/android-bridge are three independent crates with their own
+#   Cargo.lock files, so every cargo command passes an explicit
+#   --manifest-path and --locked.
+# - The product lives in myMouse/, the git root is the repository root.
+# - The macOS job is informational (continue-on-error) until it has been
+#   observed green on the runner: it becomes a REQUIRED status check in
+#   branch protection once it is available and stable ("required once
+#   available"). Branch protection itself is configured on GitHub, not here.
+# - Clippy runs warn-only (it currently exits 0 with a dead-code backlog;
+#   switching on -D warnings is tracked in docs/audit/INITIAL_AUDIT.md §7).
+
+name: CI
+
+on:
+  push:
+    branches: [bot/integrated, master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: fmt + clippy (3 Rust crates)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: myMouse
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo fmt --check (backend)
+        run: cargo fmt --manifest-path backend/Cargo.toml --all -- --check
+      - name: cargo fmt --check (protocol)
+        run: cargo fmt --manifest-path shared/protocol/Cargo.toml --all -- --check
+      - name: cargo fmt --check (android-bridge)
+        run: cargo fmt --manifest-path shared/android-bridge/Cargo.toml --all -- --check
+      - name: cargo clippy (backend, warn-only for now)
+        run: cargo clippy --manifest-path backend/Cargo.toml --locked --all-targets
+      - name: cargo clippy (protocol)
+        run: cargo clippy --manifest-path shared/protocol/Cargo.toml --locked --all-targets
+      - name: cargo clippy (android-bridge)
+        run: cargo clippy --manifest-path shared/android-bridge/Cargo.toml --locked --all-targets
+
+  rust-test:
+    name: cargo test (3 Rust crates)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: myMouse
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo test (backend)
+        run: cargo test --manifest-path backend/Cargo.toml --locked
+      - name: cargo test (protocol)
+        run: cargo test --manifest-path shared/protocol/Cargo.toml --locked
+      - name: cargo test (android-bridge)
+        run: cargo test --manifest-path shared/android-bridge/Cargo.toml --locked
+
+  desktop:
+    name: typecheck + unit tests + build (Electron/React)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: myMouse
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: myMouse/package-lock.json
+      - name: Install dependencies (locked)
+        run: npm ci
+      # npm run build = tsc --noEmit && vite build && tsc -p tsconfig.electron.json
+      - name: Typecheck and build
+        run: npm run build
+      - name: Unit tests (vitest)
+        run: npm run test:ci
+
+  android:
+    name: Android build + JVM tests
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: myMouse/apps/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Assemble debug APK + JVM unit tests
+        # ANDROID_HOME/ANDROID_SDK_ROOT are provided by the runner image;
+        # the Gradle wrapper (gradlew.bat, Gradle 8.7) is committed.
+        run: ./gradlew.bat assembleDebug testDebugUnitTest --console=plain
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: myMouse/apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  deps-license:
+    name: dependency licenses + advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: myMouse/package-lock.json
+      # Rust comes preinstalled on the ubuntu runner image (no third-party
+      # toolchain action: see the design notes at the top of this file).
+      - name: Install cargo-deny (from crates.io, pinned)
+        run: cargo install cargo-deny --locked --version 0.22.3
+      - name: cargo-deny (backend)
+        working-directory: myMouse
+        run: cargo deny --config ../deny.toml --manifest-path backend/Cargo.toml check
+      - name: cargo-deny (protocol)
+        working-directory: myMouse
+        run: cargo deny --config ../deny.toml --manifest-path shared/protocol/Cargo.toml check
+      - name: cargo-deny (android-bridge)
+        working-directory: myMouse
+        run: cargo deny --config ../deny.toml --manifest-path shared/android-bridge/Cargo.toml check
+      - name: Install npm dependencies (locked)
+        working-directory: myMouse
+        run: npm ci
+      # Distribution-scope licenses only (production dependencies, which is
+      # what electron-builder packs). Blocklist approach: anything clearly
+      # copyleft fails the job; permissive licenses pass. The Rust side uses
+      # an explicit allowlist in deny.toml (see docs/adr/0001-license-selection.md).
+      - name: npm production license check (copyleft blocklist)
+        working-directory: myMouse
+        run: >-
+          npx --yes license-checker@25.0.1 --production --summary
+          --failOn "GPL-2.0;GPL-3.0;LGPL-2.0;LGPL-3.0;AGPL-3.0;SSPL-1.0;MPL-2.0;CDDL-1.0;EPL-2.0;CPAL-1.0"
+
+  windows-artifact:
+    name: Windows installer build + artifact validation
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: myMouse
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: myMouse/package-lock.json
+      - name: Install dependencies (locked)
+        run: npm ci
+      # npm run dist = installer/build-windows.ps1 = cargo release backend
+      # + npm build + electron-builder NSIS (the path verified locally).
+      - name: Build unsigned Windows installer
+        run: npm run dist
+      - name: Validate artifacts
+        run: |
+          $required = @(
+            'backend\target\release\mymouse-backend.exe',
+            'dist\win-unpacked\mymouse-backend.exe'
+          )
+          $missing = $required | Where-Object { -not (Test-Path $_) }
+          if ($missing) { throw "missing artifacts: $($missing -join ', ')" }
+          $installers = Get-ChildItem dist -Filter '*.exe' -File -ErrorAction SilentlyContinue
+          if (-not $installers) { throw 'no NSIS installer exe produced in dist/' }
+          Get-ChildItem dist -Filter '*.exe' -File | ForEach-Object {
+            "artifact: $($_.Name) $($_.Length) bytes"
+            if ($_.Length -lt 1MB) { throw "$($_.Name) is suspiciously small" }
+          }
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-unsigned
+          path: myMouse/dist/*.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS Swift build (informational)
+    runs-on: macos-latest
+    # INFORMATIONAL until observed green on the runner. Once it is stable it
+    # must be flipped to a required status check in branch protection
+    # ("required once available") and this continue-on-error removed.
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: myMouse/apps/mac
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift build
+        run: swift build
+      - name: swift test
+        run: swift test

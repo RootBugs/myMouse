@@ -19,7 +19,8 @@
 | D-02 (README "no Android SDK") | **Fixed** — README + `docs/limitations.md` now state the verified build/test facts |
 | D-03 (android README "wrapper is a placeholder") | **Fixed** — wrapper claims corrected to match the git index |
 | D-09 (dual docs trees) | **Fixed** — single repo-root `docs/` tree; links + `benchmark.ps1` report path updated |
-| D-04 (no license/SECURITY/CI) | **Partially fixed** — `LICENSE` (Apache-2.0, canonical text), `SECURITY.md`, and `docs/adr/0001-license-selection.md` (dependency-license evidence) added 2026-12-15; **still open:** CONTRIBUTING/CODE_OF_CONDUCT/CHANGELOG, issue+PR templates, all CI |
+| D-04 (no license/SECURITY/CI) | **Mostly fixed** — `LICENSE` (Apache-2.0, canonical text), `SECURITY.md`, `docs/adr/0001-license-selection.md`, **and CI** (`.github/workflows/ci.yml`: fmt, clippy, cargo test ×3, typecheck+vitest, Android build+JVM tests, cargo-deny+license gates, Windows artifact validation, informational macOS job) added 2026-12-15; **still open:** CONTRIBUTING/CODE_OF_CONDUCT/CHANGELOG, issue+PR templates |
+| D-19 (dependency vulns / maintenance status) | **Gated & mostly fixed** — serde_json →1.0.157 (3 RUSTSEC vulns gone), serde →1.0.230 + pin-project-lite →0.2.19 (yanked gone), `license` fields added to all 3 Cargo.toml, `deny.toml` + CI gates in place; **open:** bincode unmaintained (documented ignore), 22 npm **dev**-dependency vulns needing major bumps (prod: 0) |
 | D-10 (Android default port 45552 vs backend 24800) | **Fixed & verified** — defaults aligned to **24800** in `BridgeContracts.kt`, `activity_pairing.xml`, `shared/android-bridge/src/discovery.rs`; android-bridge **34 tests pass**, Android `assembleDebug` BUILD SUCCESSFUL + 13 JVM tests (2026-12-15). Also corrected this audit's earlier wrong claim that the QR path carried the port — it does not (`pairing_uri()` has no `port=`) |
 | D-16 (macOS scaffold writes fake trust entry) | **Fixed (code change only)** — `AppModel.approvePairing()` no longer persists a placeholder `TrustedPeer`; **not compiled here** (no Swift toolchain on this host) — needs `swift build`/`swift test` on a Mac |
 | D-14 (swallowed save/persist/OS-write failures) | **Fixed & verified** — settings RPCs and the F2 emergency-stop notification now report `persisted: <bool>` and log failures; `clipboardUpdate.applied` reflects the real `clipboard::os::write()` result; the two-instance test's `applied == true` assertion (which encoded the bug) corrected to `false` for test mode; 150 backend tests green (2026-12-15) |
@@ -43,7 +44,7 @@
 | Android app (`apps/android`, 20 Kotlin files) | **Implemented source + builds** | `assembleDebug` BUILD SUCCESSFUL, APK 16,322,756 B, 13 JVM tests pass |
 | macOS app (`apps/mac`, SwiftPM) | **Scaffold** — `ScaffoldTransport.connect()/sendInput()` throw | `Sources/MyMouseMacCore/Transport.swift` |
 | Remote screen streaming | **Not implemented** | `ScreenCapture.swift` throws `notImplemented` |
-| License / contributing / security policy / changelog | **Partial** — `LICENSE` (Apache-2.0), `SECURITY.md` + `docs/adr/0001-license-selection.md` added 2026-12-15; CONTRIBUTING/CoC/CHANGELOG/`.github` templates still **absent** | `git ls-files` |
+| License / contributing / security policy / changelog / CI | **Partial** — `LICENSE` (Apache-2.0), `SECURITY.md`, `docs/adr/0001-license-selection.md`, and `.github/workflows/ci.yml` (7 jobs incl. cargo-deny + license gates) added 2026-12-15; CONTRIBUTING/CoC/CHANGELOG/`.github` issue+PR templates still **absent** | `git ls-files` |
 | CI (`.github/workflows`) | **Not implemented** — no `.github/` at all | `git ls-files` |
 | Code signing / notarization | **Not implemented** — no credentials | `installer/build-windows.ps1` sets `signAndEditExecutable: false` |
 
@@ -350,6 +351,37 @@ restart. `grep cancelTransfer` over the whole tree → **0 matches**: the UI can
 *incoming* transfer but cannot cancel an *in-flight outgoing* one (peer-side cancel exists at
 `file_transfer.rs:719`, `network.rs:1377`, but no RPC/preload path exposes it).
 
+### D-19 — MEDIUM · Dependency vulnerabilities and maintenance status (found by the new supply-chain gates, 2026-12-15)
+
+Not present as a finding in the original draft — surfaced when the `cargo-deny` / `npm audit`
+gates were stood up for CI. All evidence below is from commands run on this host today.
+
+**Rust (cargo-deny 0.22.3, `deny.toml` at the repository root):**
+
+| Issue | Status |
+|---|---|
+| `RUSTSEC-2026-0649/0650/0659` — serde_json deserialization vulnerabilities | **Fixed** — `serde_json` 1.0.154 → **1.0.157** in all three lockfiles |
+| Yanked `serde`/`serde_core`/`serde_derive` 1.0.229 | **Fixed** — bumped to **1.0.230** in all three lockfiles |
+| Yanked `pin-project-lite` 0.2.18 | **Fixed** — bumped to **0.2.19** (backend lock) |
+| `RUSTSEC-2025-0141` — **bincode is unmaintained** | **Accepted with a documented ignore** in `deny.toml`: bincode 1.3.3 *is* the frozen protocol-v2 wire format (fixint LE, verified by `shared/protocol` tests); replacing it is a protocol change, not a patch. Maintenance status, not a vulnerability (no RUSTSEC *vulnerability* entry). Replacement = product decision, tracked in §12. |
+| Licenses | **Pass** on all three crates with the ADR-0001 allowlist (the check also caught that all three `Cargo.toml`s lacked a `license` field — added `Apache-2.0`) |
+
+**npm (`npm audit`, 470 dependencies):**
+
+- **Production dependencies: 0 vulnerabilities** (all severities) — what ships to users is clean,
+  both before and after `npm audit fix`.
+- **Dev dependencies: 22 remaining** (3 critical, 8 high, 11 moderate) — all in build/test
+  tooling: the `electron-builder` chain (`tar`, `app-builder-lib`, `builder-util*`), `vite`,
+  `vitest`/`tinypool`, `cross-spawn`. `npm audit fix` (non-force) removed one critical and
+  rewrote `package-lock.json` (−297 lines) with **112 vitest tests + `npm run build` green
+  afterwards**. The rest require **major version bumps** of devDependencies (`--force` is
+  deliberately NOT used): a bounded follow-up stream, tracked in §12. Risk is build/CI-machine
+  exposure (command injection in tooling), not end-user runtime.
+
+**Gates added (so this cannot silently regress):** `deny.toml` + the CI `deps-license` job
+(cargo-deny ×3, npm copyleft-license blocklist), plus `license = "Apache-2.0"` on all three
+crates.
+
 ---
 
 ## 4. Partially implemented
@@ -514,10 +546,16 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
    (log at minimum; propagate for the emergency-stop persist — it is fail-closed by design).
 
 **P1 — makes quality repeatable**
-7. CI: fmt, clippy, `cargo test` ×3, `tsc --noEmit`, vitest, `gradlew testDebugUnitTest`,
-   dependency + license check, artifact validation — with a documented macOS runner job marked
-   as required-once-available. Blocked on D-06 (fmt red) unless fmt is fixed first.
-8. D-06: one `cargo fmt` pass (mechanical, separate commit) so CI can be green.
+7. ~~CI~~ **Done 2026-12-15:** `.github/workflows/ci.yml` — fmt, clippy (warn-only), `cargo test`
+   ×3, `tsc`/vite/electron build + vitest, `gradlew assembleDebug testDebugUnitTest`, cargo-deny
+   ×3 + npm copyleft-license gate, Windows installer build + artifact validation, and an
+   **informational macOS `swift build` job** (`continue-on-error` until observed green — it
+   becomes a required status check in branch protection once available; branch protection is
+   configured on GitHub, not in YAML).
+8. ~~D-06: one `cargo fmt` pass~~ **Done 2026-12-15** (19 files, tests re-run green).
+8b. **D-19 follow-up:** upgrade devDependencies to clear the remaining 22 `npm audit` findings
+   (major bumps of electron-builder/vite/vitest tooling — no `--force`; each bump re-runs the
+   full suite). Prod dependencies are already at 0 findings.
 9. `docs/testing/FEATURE_VERIFICATION_MATRIX.md` with the three-state model.
 10. `docs/security/THREAT_MODEL.md`.
 11. D-15: `// SAFETY:` comments on every `unsafe` block.
