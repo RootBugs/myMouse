@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectDir = Split-Path -Parent $scriptDir
 $exe = Join-Path $projectDir 'backend\target\debug\mymouse-backend.exe'
-$reportPath = Join-Path $projectDir 'docs\benchmarks.md'
+# Report lives in the repo-level docs/ tree (docs/ is at the repository root).
+$reportPath = Join-Path $projectDir '..\docs\benchmarks.md'
 
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 & cargo build --manifest-path (Join-Path $projectDir 'backend\Cargo.toml')

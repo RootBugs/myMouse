@@ -1,5 +1,10 @@
 # Topology and production handoff plan
 
+> **Status (2026-12-15):** checkboxes below are **not maintained** — the layout persistence and
+> one-peer handoff work described here is implemented and unit-tested (see
+> [`docs/audit/INITIAL_AUDIT.md`](../../audit/INITIAL_AUDIT.md)); the open gaps (return-to-local,
+> DPI) are tracked there.
+
 ## Goal
 
 Make the adjacency layout operational in production without changing v2 wire

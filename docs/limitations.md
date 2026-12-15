@@ -82,13 +82,15 @@ Last accuracy pass: 2026-11-27. Scope statements below distinguish what was
   discovery → pairing → auto-connect flow is implemented in the backend and
   covered by unit/integration tests, but there was no real two-PC/tablet field
   verification of mDNS discovery, pairing, or the subsequent connection.
-- Android (Phase 3 scaffold): app sources in `apps/android/` and Rust FFI bridge in
+- Android: app sources in `apps/android/` and Rust FFI bridge in
   `shared/android-bridge/` implement pairing, trust storage, accessibility service
   scaffolding, notification helper, file transfer UI, remote screen placeholder,
-  settings, and v2 pinned-TLS/wire contracts. No APK was built and no
-  emulator/device test was run because Android SDK/NDK/Gradle are unavailable on
-  this Windows host. Treat all Android behaviour as source-only until built and
-  exercised on a device/emulator.
+  settings, and v2 pinned-TLS/wire contracts. **Build + JVM tests verified on
+  this Windows host** (2026-12-15: `gradlew.bat assembleDebug testDebugUnitTest`
+  BUILD SUCCESSFUL, debug APK ≈ 16.3 MB, 13 JVM unit tests pass) — but no
+  emulator or device run has happened, the UniFFI native library is not built,
+  and Android *runtime* behaviour stays unverified until exercised on a
+  device/emulator.
 - Apple Silicon Mac target/helper in `apps/mac/` is a **source-only scaffold**
   on this Windows host: no `swift build` or runtime verification, no macOS
   permission prompts, no ScreenCaptureKit capture, no pinned transport interop,

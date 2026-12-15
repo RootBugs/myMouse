@@ -1,5 +1,9 @@
 # myMouse Core Windows Implementation Plan
 
+> **Superseded (2026-12-15):** historical plan — its tasks were implemented long ago (the
+> `- [ ]` checkboxes below are not maintained) and it specifies protocol **v1** where the code
+> is **v2**. Current state: [`docs/audit/INITIAL_AUDIT.md`](../../audit/INITIAL_AUDIT.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build Phase 1 of myMouse: two Windows PCs discover, pair over LAN, and share one mouse/keyboard across configured screen edges, with an Electron control UI and a Rust backend.

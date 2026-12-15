@@ -1,5 +1,9 @@
 # Production-grade Remediation Implementation Plan
 
+> **Status (2026-12-15):** checkboxes below are **not maintained** — findings F1–F15 and the
+> R1–R9 follow-up review were fixed and committed (evidence:
+> [`../audits/2026-11-27-production-grade-remediation.md`](../audits/2026-11-27-production-grade-remediation.md)).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Eliminate the confirmed Electron IPC, peer-authorization, transfer-state, routing, protocol-parity, and pairing-binding defects without changing the single v2 protocol or pinned mutual-TLS transport.

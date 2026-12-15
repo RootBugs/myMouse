@@ -13,10 +13,10 @@ also has topology-backed `MouseMove` edge handoff, but it is unit-tested and
 wired to the live Windows hook path — not physically tested. No two *separate
 physical* PCs were available here, so all two-machine behaviour remains
 harness-verified rather than field-verified. See the
-[Phase 1 audit](docs/phase1-audit.md).
+[Phase 1 audit](../docs/phase1-audit.md).
 
 A reproducible two-process loopback benchmark is available with
-`npm run benchmark`; its report is [docs/benchmarks.md](docs/benchmarks.md).
+`npm run benchmark`; its report is [docs/benchmarks.md](../docs/benchmarks.md).
 Those numbers are harness values on one host — not field latency, not a
 physical two-PC session, and not a comparison with any upstream product.
 The peer-liveness watchdog is implemented and unit-tested: it sends one v2
@@ -26,9 +26,14 @@ emits `inputLost`. Hardware-level
 `SendInput` release and a real silent-peer interruption remain untested.
 
 Android (`apps/android/`) and the Rust FFI crate (`shared/android-bridge/`) are
-**Phase 3 scaffolds / source-complete but source-only**: no Android SDK/NDK/Gradle
-is installed on this Windows host, so no APK was built and no emulator/device
-test was run. See [`apps/android/README.md`](apps/android/README.md) for build
+**built and JVM-tested on this Windows host, but not device-tested**: with the
+Android SDK (platforms 34/35, build-tools 34.0.0) and JDK 21 present,
+`gradlew.bat assembleDebug testDebugUnitTest` completes **BUILD SUCCESSFUL**
+(debug APK ≈ 16.3 MB) and the JVM unit tests pass (13 tests across
+TrustStoreCodec/PairingApproval/TlsProviderChoice). No emulator or physical
+device run has happened, the UniFFI native library is not built, and remote
+screen video is unimplemented — treat Android *runtime* behaviour as unverified.
+See [`apps/android/README.md`](apps/android/README.md) for build
 steps, Gradle tasks, permissions, and emulator smoke test instructions.
 Mac (`apps/mac/`) remains a source-only scaffold on this Windows host. Remote
 screen is unimplemented. Builds are **unsigned** until a code-signing certificate
@@ -213,7 +218,7 @@ disconnects, and only 16 incoming transfers can be active at a time.
 
 ## Known limitations
 
-See [docs/limitations.md](docs/limitations.md). In short:
+See [docs/limitations.md](../docs/limitations.md). In short:
 
 - No injection into UAC prompts, the secure desktop, or locked sessions.
 - Clipboard/file delivery is verified between two processes in test mode; no
@@ -229,7 +234,7 @@ See [docs/limitations.md](docs/limitations.md). In short:
   test-mode notifications, not by a hardware-level audit. The liveness watchdog
   is unit-tested and wired, but a physical peer loss with a held key/button was
   not exercised.
-- Performance values in [docs/benchmarks.md](docs/benchmarks.md) are two-process
+- Performance values in [docs/benchmarks.md](../docs/benchmarks.md) are two-process
   loopback data from one Windows host. They are not field latency, not a
   comparison with another KVM, and reconnect time is explicitly unmeasured.
 - Windows capture/injection now maps key down/up, mouse buttons (including
@@ -240,15 +245,17 @@ See [docs/limitations.md](docs/limitations.md). In short:
   unit-tested, but there was no second physical PC/tablet to validate a live
   cursor crossing, multi-monitor geometry, or return-to-local movement. The
   layout view renders backend state; it is not a full visual editor.
-- Android is source-only with a real pinned-TLS bridge implementation (no APK
-  or device test: no Android SDK/NDK/Gradle); Mac is source-only on Windows.
+- Android has a real pinned-TLS bridge implementation and **builds on this host**
+  (`gradlew.bat assembleDebug` BUILD SUCCESSFUL, 13 JVM unit tests pass), but no
+  emulator or physical device test has run and remote screen video is
+  unimplemented; Mac is source-only on Windows.
 - Builds are unsigned; autostart is off until you enable it.
 
 ## Development layout
 
 ```
 myMouse/
-  apps/android/     Android app sources (Kotlin pinned-TLS bridge; source-only)
+  apps/android/     Android app sources (Kotlin pinned-TLS bridge; builds + JVM tests, no device run)
   apps/mac/         Apple Silicon Mac target/helper scaffold (Swift)
   electron/         Electron main, preload, JSON-RPC bridge
   src/              React UI

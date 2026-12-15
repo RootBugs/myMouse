@@ -1,5 +1,11 @@
 # myMouse — Phase 0 baseline audit
 
+> **Superseded (2026-12-15):** dated record of 2026-11-27; kept for history. Known drift vs
+> the current tree: "Electron 30" (`package.json` pins 45.6.1), "gradle not on PATH / no APK
+> built" (the committed Gradle wrapper now builds the APK and 13 JVM tests on this host), and
+> test counts (current: 150 backend / 11 protocol / 34 bridge / 112 frontend — see
+> [`docs/audit/INITIAL_AUDIT.md`](../../audit/INITIAL_AUDIT.md)).
+
 Date: 2026-11-27 Asia/Calcutta.
 Auditor: Agent 00, Chief Engineering Orchestrator.
 Directive: autonomous multi-agent engineering and verification, Phase 0.

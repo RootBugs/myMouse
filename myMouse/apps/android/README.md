@@ -1,10 +1,11 @@
 # myMouse Android app
 
-Source tree for the Android companion. **Nothing was device-tested.** On a
-host with an Android SDK + Gradle (e.g. `ANDROID_HOME`/`ANDROID_SDK_ROOT` +
-`gradle 8.7`), `gradle --no-daemon assembleDebug testDebugUnitTest` builds a
-debug APK and runs JVM unit tests; on this machine that command is
-**BUILD SUCCESSFUL**. That is a compile + JVM-test check, **not** a runtime
+Source tree for the Android companion. **Nothing was device-tested.** The
+committed Gradle wrapper works on a host with an Android SDK
+(`ANDROID_HOME`/`ANDROID_SDK_ROOT`, JDK 17+): `.\gradlew.bat assembleDebug
+testDebugUnitTest` builds a debug APK and runs JVM unit tests; on this machine
+(verified 2026-12-15) that command is **BUILD SUCCESSFUL** (debug APK ≈ 16.3 MB,
+13 JVM unit tests pass). That is a compile + JVM-test check, **not** a runtime
 claim: no Android device/emulator test has been performed.
 
 ## Status (honest)
@@ -25,7 +26,7 @@ claim: no Android device/emulator test has been performed.
 | QR scanner | Source-only | Uses zxing dependency; needs camera permission/Play Services on a real device. |
 | UniFFI native library | Not present | No UDL/generated classes/`.so` in this tree. `BridgeProvider` logs and falls through; it never fabricates JNI. |
 | Kotlin static check | Passed, not an Android build | All `src/main/java/**/*.kt` compiled with cached Kotlin 1.9.24 against temporary Android/AndroidX stubs. |
-| APK build / JVM tests | **Build + JVM unit tests verified** | `gradle --no-daemon assembleDebug testDebugUnitTest` BUILD SUCCESSFUL; device/emulator runtime test **not** done. |
+| APK build / JVM tests | **Build + JVM unit tests verified** | `.\gradlew.bat assembleDebug testDebugUnitTest` BUILD SUCCESSFUL (verified 2026-12-15, APK ≈ 16.3 MB, 13 JVM tests); device/emulator runtime test **not** done. |
 
 ## Bridge API (`com.mymouse.android.bridge`)
 
@@ -119,18 +120,17 @@ Accessibility APIs; `Key`/`MouseWheel` are not injected on Android.
 
 ## Gradle tasks
 
-Build verified on an Android SDK + Gradle host. `gradlew.bat` is a
-**placeholder** and `gradle-wrapper.jar` is **not** bundled; either run
-`gradle wrapper` once (with an installed Gradle) to generate the wrapper, or
-invoke an installed Gradle directly. On this machine `gradle` is **not** on
-PATH; use `C:\Users\hp\gradle-8.7\bin\gradle.bat` (or add it to PATH) with
-`ANDROID_HOME` / `ANDROID_SDK_ROOT` set.
+The Gradle wrapper is **committed and functional**: `gradlew` (mode 100755),
+`gradlew.bat`, and `gradle-wrapper.jar` (Gradle 8.7) are all tracked in git — no
+standalone Gradle install is required and `gradle` does not need to be on PATH.
+Set `ANDROID_HOME` / `ANDROID_SDK_ROOT` to the SDK root (an untracked
+`local.properties` with `sdk.dir=...` also works).
 
 ```powershell
 # From myMouse/apps/android, ANDROID_HOME / ANDROID_SDK_ROOT set
-gradle --no-daemon assembleDebug testDebugUnitTest   # BUILD SUCCESSFUL on this machine
-gradle --no-daemon :app:lintDebug                    # optional
-gradle --no-daemon :app:connectedDebugAndroidTest    # requires emulator/device (not run)
+.\gradlew.bat assembleDebug testDebugUnitTest   # BUILD SUCCESSFUL on this machine (verified 2026-12-15)
+.\gradlew.bat :app:lintDebug                    # optional
+.\gradlew.bat :app:connectedDebugAndroidTest    # requires emulator/device (not run)
 ```
 
 ## Emulator smoke test (not run here)

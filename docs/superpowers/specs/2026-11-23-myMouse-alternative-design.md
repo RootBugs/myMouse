@@ -1,6 +1,11 @@
 # myMouse — OneMouse Alternative Design
 
 > Status: design draft for approval. No product code has been written yet.
+>
+> **Superseded (2026-12-15):** historical design record — the product has since been built.
+> Where this document conflicts with the current tree (directory layout, protocol **v1** here
+> vs the actual **v2**, "no product code written yet"), trust
+> [`docs/audit/INITIAL_AUDIT.md`](../../audit/INITIAL_AUDIT.md).
 
 ## Intent
 

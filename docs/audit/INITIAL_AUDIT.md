@@ -11,6 +11,16 @@
 > **Hardware-verified** (real separate devices) · **Not implemented**.
 > **No finding in this document has the Hardware-verified label.** Nothing below is claimed as field-tested.
 
+**Remediation status (living, updated as fixes land):**
+
+| Finding | Status (2026-12-15) |
+|---|---|
+| D-01 (aws-lc-sys + tracked machine-specific `.cargo/config.toml`) | **Fixed & verified** — `rustls`/`tokio-rustls` now `default-features = false` + `ring`; config deleted; `Cargo.lock` free of `aws-lc`; 150 tests pass on host-default (MSVC) target, in a fresh `CARGO_TARGET_DIR` (clean-clone simulation), and on `x86_64-pc-windows-gnu`; release exe lands at `backend/target/release/mymouse-backend.exe` (5,009,920 B) as electron-builder expects |
+| D-02 (README "no Android SDK") | **Fixed** — README + `docs/limitations.md` now state the verified build/test facts |
+| D-03 (android README "wrapper is a placeholder") | **Fixed** — wrapper claims corrected to match the git index |
+| D-09 (dual docs trees) | **Fixed** — single repo-root `docs/` tree; links + `benchmark.ps1` report path updated |
+| D-04 (no license/SECURITY/CI), D-05, D-06 (fmt red), D-07..D-08, D-10..D-18 | **Open** — see §12 for the prioritized plan |
+
 ---
 
 ## 1. What exists
@@ -32,7 +42,7 @@
 | CI (`.github/workflows`) | **Not implemented** — no `.github/` at all | `git ls-files` |
 | Code signing / notarization | **Not implemented** — no credentials | `installer/build-windows.ps1` sets `signAndEditExecutable: false` |
 
-**Repo shape:** git root is `myMouse-integrated/`; the product lives in `myMouse/`; two `docs/superpowers/` trees exist (repo root and `myMouse/docs/`).
+**Repo shape:** git root is `myMouse-integrated/`; the product lives in `myMouse/`; **a single `docs/` tree at the repo root** holds all documentation (consolidated 2026-12-15; the old `myMouse/docs/` tree was merged in — D-09 resolved).
 
 ---
 
@@ -172,7 +182,7 @@ CI exists, because CI will fail on it.
 
 ### D-07 — MINOR · Benchmark report is stale and embeds a foreign absolute path
 
-`myMouse/docs/benchmarks.md` was auto-written 2026-11-27, records a **pre-review** sample, and
+`docs/benchmarks.md` was auto-written 2026-11-27, records a **pre-review** sample, and
 contains absolute paths from a workspace layout that no longer exists (`...\myMouse\backend\...`
 vs the actual `...\myMouse-integrated\myMouse\backend\...`). `docs/phase1-audit.md` quotes a
 *different* set of numbers (8.9 ms vs 30.67 ms). Reconnect is honestly reported as unmeasured.
@@ -185,16 +195,22 @@ remove the divergent second set of numbers.
   code and every other doc say **2**.
 - Root spec `docs/superpowers/specs/2026-11-23-...md:3` still says *"No product code has been
   written yet"* and describes an `apps/desktop/` layout that does not exist.
-- All three `myMouse/docs/superpowers/plans/*.md` show unchecked `- [ ]` tasks whose fixes are
+- All three `docs/superpowers/plans/2026-11-27-*.md` show unchecked `- [ ]` tasks whose fixes are
   already committed.
-- `phase0-baseline.md:40` records "Electron 30"; `package.json` pins `electron 45.6.1`.
+- `docs/superpowers/audits/2026-11-27-phase0-baseline.md:40` records "Electron 30";
+  `package.json` pins `electron 45.6.1`.
 - Test counts quoted in audits (115/123/26) match **no** document at HEAD (actual: 150 backend,
   11 protocol, 34 bridge, 112 frontend).
+- **Partial remediation 2026-12-15:** superseded-status banners added to the stale documents;
+  count/version numbers inside historical records were left as written (they are dated records).
 
-### D-09 — MINOR · Two `docs/superpowers/` trees at different roots
+### D-09 — MINOR · Two `docs/superpowers/` trees at different roots — **RESOLVED 2026-12-15**
 
 Repo root `docs/superpowers/{specs,plans}` (2 files, stale) and `myMouse/docs/superpowers/*`
 (11 files, current) with no cross-reference. Easy to audit the wrong one.
+**Resolution:** all product docs consolidated into a single repo-root `docs/` tree
+(`myMouse/docs/` removed; 16 files under `docs/`, links in `myMouse/README.md` and the
+`benchmark.ps1` report path updated to match).
 
 ### D-10 — MEDIUM · Android / bridge default port `45552` contradicts backend `24800`
 
@@ -407,7 +423,8 @@ day one); clippy can be introduced with `-D warnings` only after the dead-code b
 
 1. **No Cargo workspace** — three independent crates joined by `path` deps, three `Cargo.lock`
    files, no single `cargo test --workspace`. Increases CI surface and drift risk.
-2. **Two `docs/` trees** and **two `docs/superpowers/` trees** at different roots (D-09).
+2. ~~Two `docs/` trees and two `docs/superpowers/` trees at different roots (D-09).~~ —
+   **resolved 2026-12-15**: one repo-root `docs/` tree.
 3. **`main.rs` is 80 KB** and holds RPC dispatch + trust store mutation + pairing + input
    lifecycle. The prompt requires clear boundaries between UI / RPC / networking / pairing /
    trust / input / persistence — partially violated by file size rather than by coupling.
@@ -426,7 +443,7 @@ day one); clippy can be introduced with `-D warnings` only after the dead-code b
 | # | Document | Says | Reality |
 |---|---|---|---|
 | 1 | `myMouse/README.md:29-31,243-244` | no Android SDK here, no APK built | APK builds, 13 tests pass |
-| 2 | `myMouse/docs/limitations.md:88-91` | treat Android as source-only, can't build | can build |
+| 2 | `docs/limitations.md:88-91` | treat Android as source-only, can't build | can build |
 | 3 | `apps/android/README.md:123` | `gradlew.bat` placeholder, wrapper jar not bundled | both committed, `gradlew` mode 100755 |
 | 4 | root plan `:122` | protocol v1 | v2 |
 | 5 | root spec `:3` | "no product code written yet" | 150 tracked files |

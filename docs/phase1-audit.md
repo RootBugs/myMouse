@@ -1,5 +1,10 @@
 # Phase 1 engineering audit — 2026-11-27
 
+> **Superseded counts (2026-12-15):** the test counts and benchmark samples quoted below are
+> from 2026-11-27 and no longer match HEAD (current: 150 backend / 11 protocol / 34 bridge /
+> 112 frontend; the benchmark section of `docs/benchmarks.md` carries its own date/host
+> labels). Current evidence: [`docs/audit/INITIAL_AUDIT.md`](audit/INITIAL_AUDIT.md).
+
 This document records the Phase 1 architecture decision, the upstream comparison,
 the implementation status after milestones 1 and 2, and the exact verification
 evidence available on this host. It intentionally separates **implemented**,
