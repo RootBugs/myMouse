@@ -27,15 +27,13 @@ final class AppModel: ObservableObject {
     func approvePairing() {
         pairing.approve()
         pairingState = pairing.state
-        let peer = TrustedPeer(
-            deviceID: "scaffold-peer",
-            name: "Pending peer",
-            certificateFingerprint: "unwired-scaffold",
-            capabilities: ["input"]
-        )
-        try? trustStore.upsert(peer)
-        trustedPeers = (try? trustStore.load()) ?? []
-        statusMessage = "Approval recorded locally. Real approval must pin peer TLS certificate."
+        // Scaffold guard: do NOT persist anything yet. The transport/TLS
+        // pinning is not wired, so there is no real peer certificate to pin;
+        // writing a placeholder entry (as an earlier scaffold did) would
+        // pollute the real trust store with a non-pairable device that holds
+        // an `input` capability grant. Trust is persisted only after a real
+        // pinned handshake exists.
+        statusMessage = "Approval recorded in the pairing session. Trust is not persisted yet: transport/TLS pinning is not wired."
     }
 
     func rejectPairing() {
