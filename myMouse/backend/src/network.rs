@@ -1267,9 +1267,22 @@ impl PeerRuntime {
                         .clipboard
                         .accept_remote(&payload, &source_device_id)
                 };
+                // D-14: `applied` must reflect the real OS clipboard write,
+                // not merely the presence of a snapshot — a failed write used
+                // to be reported to the UI as "applied".
+                let mut applied = false;
                 if let Some(snapshot) = &snapshot {
                     if self.os_integration {
-                        let _ = clipboard::os::write(snapshot);
+                        applied = clipboard::os::write(snapshot);
+                        if !applied {
+                            eprintln!(
+                                "mymouse: remote clipboard received but OS clipboard write FAILED (kind={})",
+                                match payload.kind {
+                                    ClipboardKind::Text => "text",
+                                    ClipboardKind::Image => "image",
+                                }
+                            );
+                        }
                     }
                 }
                 let kind = match payload.kind {
@@ -1285,7 +1298,7 @@ impl PeerRuntime {
                     "mime": payload.mime,
                     "timestampMs": payload.timestamp_ms,
                     "seq": payload.seq,
-                    "applied": snapshot.is_some(),
+                    "applied": applied,
                 }));
             }
             Message::FileTransferOffer(offer) => {

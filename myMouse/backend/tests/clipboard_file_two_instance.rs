@@ -183,7 +183,13 @@ async fn run_transfer() {
     assert_eq!(clipboard["deviceId"], "pc-a");
     assert_eq!(clipboard["kind"], "text");
     assert_eq!(clipboard["text"], marker);
-    assert_eq!(clipboard["applied"], true);
+    // D-14: `applied` now reports the REAL OS clipboard write. This harness
+    // runs in deterministic test mode where `os_integration` is disabled
+    // (network.rs: "os_integration is disabled in deterministic test mode"),
+    // so nothing is written to any OS clipboard and `applied` must be false.
+    // The old assertion of `true` encoded the very bug D-14 fixed: the
+    // backend used to report "applied" merely because a snapshot existed.
+    assert_eq!(clipboard["applied"], false);
 
     let offered = a
         .rpc(

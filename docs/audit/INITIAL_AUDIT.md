@@ -22,7 +22,8 @@
 | D-04 (no license/SECURITY/CI) | **Partially fixed** — `LICENSE` (Apache-2.0, canonical text), `SECURITY.md`, and `docs/adr/0001-license-selection.md` (dependency-license evidence) added 2026-12-15; **still open:** CONTRIBUTING/CODE_OF_CONDUCT/CHANGELOG, issue+PR templates, all CI |
 | D-10 (Android default port 45552 vs backend 24800) | **Fixed & verified** — defaults aligned to **24800** in `BridgeContracts.kt`, `activity_pairing.xml`, `shared/android-bridge/src/discovery.rs`; android-bridge **34 tests pass**, Android `assembleDebug` BUILD SUCCESSFUL + 13 JVM tests (2026-12-15). Also corrected this audit's earlier wrong claim that the QR path carried the port — it does not (`pairing_uri()` has no `port=`) |
 | D-16 (macOS scaffold writes fake trust entry) | **Fixed (code change only)** — `AppModel.approvePairing()` no longer persists a placeholder `TrustedPeer`; **not compiled here** (no Swift toolchain on this host) — needs `swift build`/`swift test` on a Mac |
-| D-05, D-06 (fmt red), D-07..D-08, D-11..D-15, D-17..D-18 | **Open** — see §12 for the prioritized plan |
+| D-14 (swallowed save/persist/OS-write failures) | **Fixed & verified** — settings RPCs and the F2 emergency-stop notification now report `persisted: <bool>` and log failures; `clipboardUpdate.applied` reflects the real `clipboard::os::write()` result; the two-instance test's `applied == true` assertion (which encoded the bug) corrected to `false` for test mode; 150 backend tests green (2026-12-15) |
+| D-05, D-06 (fmt red), D-07..D-08, D-11..D-13, D-15, D-17..D-18 | **Open** — see §12 for the prioritized plan |
 
 ---
 
@@ -283,6 +284,23 @@ mentioned in any doc ([SILENT] gap).
 | `main.rs:215`, `main.rs:232` | `let _ = state.save_settings();` | RPC reports success while settings may not be on disk; silent loss on restart |
 | `main.rs:1089` | `let _ = persist_input_stopped(&stop_config, true);` (F2 emergency-stop callback) | If the write fails, a **respawned backend does not restore the stopped state** — fail-open across restart, contradicting the fail-closed design |
 | `network.rs:1272` | `let _ = clipboard::os::write(snapshot);` | Notification at `network.rs:1288` reports `"applied": snapshot.is_some()` — i.e. the UI can be told "applied" when the OS clipboard write failed |
+
+**Fixed 2026-12-15:**
+
+- `apply_clipboard_settings` / `apply_file_transfer_settings` now return `io::Result<()>`;
+  the RPC responses include `"persisted": <bool>` and a failed save is logged
+  (`eprintln!`), following the existing `persisted.is_ok()` pattern used by
+  `stopInput`/`resumeInput` (`main.rs:627-634`).
+- The F2 emergency-stop callback captures `persist_input_stopped(...)`, logs a failure as
+  `EMERGENCY-STOP state could not be persisted to disk`, and includes
+  `"persisted": <bool>` in the `inputState` notification — a fail-open-across-restart is
+  now visible to the UI instead of silent.
+- `network.rs` computes `"applied"` from the **actual** `clipboard::os::write()` result
+  (and logs when the OS write fails) instead of `snapshot.is_some()`.
+- Test correction: `tests/clipboard_file_two_instance.rs:186` previously asserted
+  `applied == true`, which encoded this very bug — in deterministic test mode
+  `os_integration` is disabled, so **no** OS write happens and `applied` is now honestly
+  `false`. The assertion (with an explanatory comment) was updated to match reality.
 
 ### D-15 — MEDIUM (process) · Zero `// SAFETY:` comments on any `unsafe` block
 

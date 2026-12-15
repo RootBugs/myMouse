@@ -200,7 +200,10 @@ fn rpc_err(id: u64, message: &str) {
 
 /// Shared by production and test-mode IPC so both expose identical settings
 /// and clipboard-send behaviour.
-pub(crate) fn apply_clipboard_settings(state: &mut AppState, params: &Value) {
+pub(crate) fn apply_clipboard_settings(
+    state: &mut AppState,
+    params: &Value,
+) -> std::io::Result<()> {
     if let Some(enabled) = params.get("enabled").and_then(Value::as_bool) {
         state.settings.clipboard.enabled = enabled;
     }
@@ -212,10 +215,15 @@ pub(crate) fn apply_clipboard_settings(state: &mut AppState, params: &Value) {
     }
     let settings = state.settings.clipboard.clone();
     state.clipboard.set_settings(settings);
-    let _ = state.save_settings();
+    // D-14: do not swallow the write failure — the caller reports
+    // `persisted` honestly and logs the error.
+    state.save_settings()
 }
 
-pub(crate) fn apply_file_transfer_settings(state: &mut AppState, params: &Value) {
+pub(crate) fn apply_file_transfer_settings(
+    state: &mut AppState,
+    params: &Value,
+) -> std::io::Result<()> {
     if let Some(auto_accept) = params.get("autoAccept").and_then(Value::as_bool) {
         state.settings.file_transfer.auto_accept = auto_accept;
     }
@@ -229,7 +237,9 @@ pub(crate) fn apply_file_transfer_settings(state: &mut AppState, params: &Value)
     }
     let settings = state.settings.file_transfer.clone();
     state.transfers.set_settings(settings);
-    let _ = state.save_settings();
+    // D-14: do not swallow the write failure — the caller reports
+    // `persisted` honestly and logs the error.
+    state.save_settings()
 }
 
 /// Validate, persist, then apply a topology. Persistence happens before the
@@ -758,13 +768,25 @@ async fn handle_request(
         }
         "setClipboardSettings" => {
             let mut st = state.lock().unwrap();
-            apply_clipboard_settings(&mut st, &params);
-            rpc_ok(id, json!({ "ok": true, "settings": st.settings.clipboard }));
+            let persisted = apply_clipboard_settings(&mut st, &params);
+            if let Err(error) = &persisted {
+                eprintln!("mymouse: clipboard settings applied in memory but NOT saved: {error}");
+            }
+            rpc_ok(
+                id,
+                json!({ "ok": true, "settings": st.settings.clipboard, "persisted": persisted.is_ok() }),
+            );
         }
         "setFileTransferSettings" => {
             let mut st = state.lock().unwrap();
-            apply_file_transfer_settings(&mut st, &params);
-            rpc_ok(id, json!({ "ok": true, "settings": st.settings.file_transfer }));
+            let persisted = apply_file_transfer_settings(&mut st, &params);
+            if let Err(error) = &persisted {
+                eprintln!("mymouse: file-transfer settings applied in memory but NOT saved: {error}");
+            }
+            rpc_ok(
+                id,
+                json!({ "ok": true, "settings": st.settings.file_transfer, "persisted": persisted.is_ok() }),
+            );
         }
         "listTransfers" => {
             let st = state.lock().unwrap();
@@ -1085,12 +1107,22 @@ async fn run_ipc() -> Result<(), String> {
     input::set_stop_callback(Arc::new(move || {
         stop_network.set_input_enabled(false);
         // F2: any emergency stop (local escape hotkey OR send-failure) is
-        // persisted; a respawned backend re-applies it and never auto-resumes.
-        let _ = persist_input_stopped(&stop_config, true);
+        // persisted; a respawned backend re-applies it and never
+        // auto-resumes. D-14: a failed write is logged and reported in
+        // the notification instead of being silently swallowed — if the
+        // disk write fails, a respawn would auto-resume, so the UI must
+        // be able to see `persisted: false`.
+        let persisted = persist_input_stopped(&stop_config, true);
+        if let Err(error) = &persisted {
+            eprintln!(
+                "mymouse: EMERGENCY-STOP state could not be persisted to disk: {error}"
+            );
+        }
         emit(json!({
             "notification": "inputState",
             "enabled": false,
             "message": "input returned to this PC",
+            "persisted": persisted.is_ok(),
         }));
     }));
     let _hook_task = InputBridge::start(bridge);
