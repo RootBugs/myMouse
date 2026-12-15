@@ -1,5 +1,8 @@
 # Production-grade remediation design — 2026-11-27
 
+> **Superseded (2026-12-15):** historical design record. Remediation status is tracked in
+> [`docs/audit/INITIAL_AUDIT.md`](../../audit/INITIAL_AUDIT.md) (live defect log).
+
 ## Intent
 
 The autonomous mandate requires evidence-backed production hardening of

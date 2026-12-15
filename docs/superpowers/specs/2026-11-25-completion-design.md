@@ -1,5 +1,9 @@
 # myMouse completion round — design note (2026-11-25)
 
+> **Superseded (2026-12-15):** historical design record — the product has since been built
+> and audited. Current design/status: [`docs/ARCHITECTURE.md`](../../ARCHITECTURE.md),
+> [`docs/audit/INITIAL_AUDIT.md`](../../audit/INITIAL_AUDIT.md).
+
 ## Intent
 
 The person wants myMouse to actually replace their OneMouse setup, not just

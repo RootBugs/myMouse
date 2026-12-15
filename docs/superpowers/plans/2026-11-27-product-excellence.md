@@ -1,5 +1,10 @@
 # Product Excellence Implementation Plan
 
+> **Superseded (2026-12-15):** historical plan — the checkboxes below are **not maintained**.
+> Actual status lives in [`docs/audit/INITIAL_AUDIT.md`](../../audit/INITIAL_AUDIT.md) §12 and
+> [`docs/IMPLEMENTATION_ROADMAP.md`](../../IMPLEMENTATION_ROADMAP.md); do not treat an
+> unchecked box here as a pending task (or a checked one as evidence).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Establish an honest measurement baseline and eliminate stuck injected input when a peer disappears mid-session.

@@ -1,5 +1,10 @@
 # myMouse — production-grade remediation audit, 2026-11-27
 
+> **Superseded (2026-12-15):** dated audit record. Live status lives in
+> [`docs/audit/INITIAL_AUDIT.md`](../../audit/INITIAL_AUDIT.md) (defect log D-01…D-19 +
+> plan §12) and [`docs/IMPLEMENTATION_ROADMAP.md`](../../IMPLEMENTATION_ROADMAP.md).
+> Numbers and findings below were accurate for 2026-11-27 only.
+
 ## Scope and authority
 
 This is the final evidence record for the autonomous production-grade

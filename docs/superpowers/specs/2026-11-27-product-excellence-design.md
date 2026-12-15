@@ -1,5 +1,9 @@
 # Product excellence design — 2026-11-27
 
+> **Superseded (2026-12-15):** historical design record. What actually shipped and what
+> remains is tracked in [`docs/audit/INITIAL_AUDIT.md`](../../audit/INITIAL_AUDIT.md) and
+> [`docs/IMPLEMENTATION_ROADMAP.md`](../../IMPLEMENTATION_ROADMAP.md).
+
 ## Intent
 
 Turn `myMouse` from a working Phase 1 software KVM into a measurably
