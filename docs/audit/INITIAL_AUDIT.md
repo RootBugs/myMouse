@@ -19,7 +19,8 @@
 | D-02 (README "no Android SDK") | **Fixed** — README + `docs/limitations.md` now state the verified build/test facts |
 | D-03 (android README "wrapper is a placeholder") | **Fixed** — wrapper claims corrected to match the git index |
 | D-09 (dual docs trees) | **Fixed** — single repo-root `docs/` tree; links + `benchmark.ps1` report path updated |
-| D-04 (no license/SECURITY/CI), D-05, D-06 (fmt red), D-07..D-08, D-10..D-18 | **Open** — see §12 for the prioritized plan |
+| D-04 (no license/SECURITY/CI) | **Partially fixed** — `LICENSE` (Apache-2.0, canonical text), `SECURITY.md`, and `docs/adr/0001-license-selection.md` (dependency-license evidence) added 2026-12-15; **still open:** CONTRIBUTING/CODE_OF_CONDUCT/CHANGELOG, issue+PR templates, all CI |
+| D-05, D-06 (fmt red), D-07..D-08 (banners done, counts open), D-10..D-18 | **Open** — see §12 for the prioritized plan |
 
 ---
 
@@ -38,7 +39,7 @@
 | Android app (`apps/android`, 20 Kotlin files) | **Implemented source + builds** | `assembleDebug` BUILD SUCCESSFUL, APK 16,322,756 B, 13 JVM tests pass |
 | macOS app (`apps/mac`, SwiftPM) | **Scaffold** — `ScaffoldTransport.connect()/sendInput()` throw | `Sources/MyMouseMacCore/Transport.swift` |
 | Remote screen streaming | **Not implemented** | `ScreenCapture.swift` throws `notImplemented` |
-| License / contributing / security policy / changelog | **Not implemented** — no such files exist | `git ls-files` |
+| License / contributing / security policy / changelog | **Partial** — `LICENSE` (Apache-2.0), `SECURITY.md` + `docs/adr/0001-license-selection.md` added 2026-12-15; CONTRIBUTING/CoC/CHANGELOG/`.github` templates still **absent** | `git ls-files` |
 | CI (`.github/workflows`) | **Not implemented** — no `.github/` at all | `git ls-files` |
 | Code signing / notarization | **Not implemented** — no credentials | `installer/build-windows.ps1` sets `signAndEditExecutable: false` |
 

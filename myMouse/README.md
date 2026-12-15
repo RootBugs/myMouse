@@ -264,9 +264,18 @@ myMouse/
   backend/          Rust/Tokio backend (discovery, pairing, TLS, layout, input)
   scripts/          Two-instance smoke test
   installer/        Windows build and artifact verification
-  docs/             Limitations and design notes
 ```
+
+Repository-level documentation (limitations, benchmarks, audits, architecture)
+lives in [`../docs/`](../docs/) at the repository root.
 
 The test-mode backend (`--test-mode`) exists only for automated smoke tests. It
 uses a fixed shared test certificate and a static peer list; production always
 uses mDNS discovery and per-pair pinned certificates.
+
+## License
+
+Licensed under the **Apache License, Version 2.0** — see [`../LICENSE`](../LICENSE).
+The trade-off and dependency-compatibility check are recorded in
+[`../docs/adr/0001-license-selection.md`](../docs/adr/0001-license-selection.md).
+Security reports: [`../SECURITY.md`](../SECURITY.md).
