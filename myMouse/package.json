@@ -27,7 +27,7 @@
     ],
     "extraResources": [
       {
-        "from": "backend/target/release/mymouse-backend.exe",
+        "from": "target/release/mymouse-backend.exe",
         "to": "mymouse-backend.exe"
       }
     ],

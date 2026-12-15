@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectDir = Split-Path -Parent $scriptDir
-$exe = Join-Path $projectDir 'backend\target\debug\mymouse-backend.exe'
+$exe = Join-Path $projectDir 'target\debug\mymouse-backend.exe'
 # Report lives in the repo-level docs/ tree (docs/ is at the repository root).
 $reportPath = Join-Path $projectDir '..\docs\benchmarks.md'
 
@@ -13,7 +13,7 @@ if (-not (Test-Path $exe)) { throw "Backend binary not found at '$exe'." }
 
 # Each run gets its own directory. Redirected stdout handles stay alive briefly
 # after a child exits, so fixed paths race on back-to-back runs.
-$logDir = Join-Path $projectDir ('backend\target\benchmark-logs\' + [guid]::NewGuid().ToString('N'))
+$logDir = Join-Path $projectDir ('target\benchmark-logs\' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $workDir = Join-Path $logDir 'work'
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null

@@ -4,10 +4,10 @@
 # - Only official `actions/*` are used and toolchains come from the runner
 #   images: a security-sensitive project should not add third-party CI
 #   actions it does not need.
-# - The repository is NOT a Cargo workspace: backend, shared/protocol and
-#   shared/android-bridge are three independent crates with their own
-#   Cargo.lock files, so every cargo command passes an explicit
-#   --manifest-path and --locked.
+# - The Rust crates live in a virtual Cargo workspace (myMouse/Cargo.toml,
+#   added 2026-12-15): one Cargo.lock and one target/ at myMouse/target.
+#   Every cargo command still passes an explicit --manifest-path and
+#   --locked, so a job only builds the crate it is responsible for.
 # - The product lives in myMouse/, the git root is the repository root.
 # - The macOS job is informational (continue-on-error) until it has been
 #   observed green on the runner: it becomes a REQUIRED status check in
@@ -172,7 +172,7 @@ jobs:
       - name: Validate artifacts
         run: |
           $required = @(
-            'backend\target\release\mymouse-backend.exe',
+            'target\release\mymouse-backend.exe',
             'dist\win-unpacked\mymouse-backend.exe'
           )
           $missing = $required | Where-Object { -not (Test-Path $_) }

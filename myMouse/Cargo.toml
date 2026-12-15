@@ -1,0 +1,16 @@
+# Virtual Cargo workspace for the myMouse Rust crates.
+#
+# Added 2026-12-15 (audit §12 P1 item 12): one Cargo.lock and one `target/`
+# for backend, shared/protocol and shared/android-bridge, so a single
+# `cargo test --workspace` (or any --manifest-path invocation) resolves the
+# same dependency graph. `resolver = "2"` is explicit because virtual
+# manifests do not inherit it from an edition.
+#
+# NOTE: with this workspace the build output moves from
+# `myMouse/backend/target/` to `myMouse/target/`; every path that referenced
+# the old location (package.json extraResources, installer scripts, smoke/
+# benchmark scripts, electron main dev-spawn, CI artifact validation) was
+# updated in the same commit.
+[workspace]
+resolver = "2"
+members = ["backend", "shared/protocol", "shared/android-bridge"]

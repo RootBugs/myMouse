@@ -38,7 +38,7 @@ bridge 34 · vitest 112 · build · APK), evidence in `docs/testing/FEATURE_VERI
 | 9 | Feature verification matrix (three-state) | ✅ |
 | 10 | Threat model | ✅ |
 | 11 | D-15 `// SAFETY:` on all `unsafe` + release-path SendInput logging | ✅ |
-| 12 | Cargo workspace (one command for all Rust tests) | ⬜ — **careful change:** replaces 3 lockfiles with 1, moves `backend/target` → root `target/`; must update `installer/build-windows.ps1`, `scripts/smoke-two-instances.ps1`, `scripts/benchmark.ps1`, `installer/verify.ps1`, `package.json` `extraResources`, and CI `--manifest-path` steps **in the same commit**, then re-run `npm run dist` + `npm run smoke` |
+| 12 | Cargo workspace (one command for all Rust tests) | ✅ **Done 2026-12-15** — virtual workspace at `myMouse/Cargo.toml`, one lock + `myMouse/target/`; installer/scripts/electron-dev-spawn/CI paths updated in the same commit; full suite + deny + smoke + dist re-verified |
 | 8b | D-19 follow-up: devDependency major bumps (22 npm findings) | ⬜ — electron-builder/vite/vitest tooling; no `--force`; each bump re-runs the full suite |
 | — | Open-source prep: CONTRIBUTING, CODE_OF_CONDUCT, CHANGELOG, `.github` issue+PR templates, README rewrite, THIRD-PARTY-NOTICES | ⬜ |
 | — | Push branch → **observe CI green on GitHub** → configure branch protection (macOS job: required-once-available) | ⬜ |

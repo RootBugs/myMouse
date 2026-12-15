@@ -27,10 +27,13 @@ myMouse-integrated/            ← git root (branch bot/integrated)
     └── installer/             ← build-windows.ps1 (NSIS via electron-builder)
 ```
 
-**Not a Cargo workspace (by design, for now):** the three Rust crates are independent with
-three lockfiles; every command passes an explicit `--manifest-path` + `--locked`
-(audit §12 item 12 tracks a possible workspace conversion — it is *not* free: it moves
-`target/` and breaks installer/scripts/CI paths).
+**Cargo workspace (since 2026-12-15):** `myMouse/Cargo.toml` is a virtual workspace over
+`backend`, `shared/protocol` and `shared/android-bridge` — **one `Cargo.lock` and one
+`target/`** at `myMouse/target/`, so a single graph is resolved and tested for all three
+crates. Cargo commands still pass an explicit `--manifest-path` + `--locked` to build only
+the intended crate. (Before this change the crates were independent with three lockfiles and
+`backend/target/`; all path references — installer, scripts, electron dev-spawn, CI — were
+updated in the same commit.)
 
 ## 2. Components and what each owns
 

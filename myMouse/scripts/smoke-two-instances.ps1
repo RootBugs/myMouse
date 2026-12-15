@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectDir = Split-Path -Parent $scriptDir
-$exe = Join-Path $projectDir 'backend\target\debug\mymouse-backend.exe'
+$exe = Join-Path $projectDir 'target\debug\mymouse-backend.exe'
 
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 & cargo build --manifest-path (Join-Path $projectDir 'backend\Cargo.toml')
@@ -15,7 +15,7 @@ if (-not (Test-Path $exe)) {
 # Each run gets its own directory. PowerShell keeps redirected stdout handles
 # alive briefly after the child exits, so reusing fixed log paths makes rapid
 # back-to-back runs race on Set-Content.
-$logDir = Join-Path $projectDir ('backend\target\smoke-logs\' + [guid]::NewGuid().ToString('N'))
+$logDir = Join-Path $projectDir ('target\smoke-logs\' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $outA = Join-Path $logDir 'pc-a.out'
 $errA = Join-Path $logDir 'pc-a.err'

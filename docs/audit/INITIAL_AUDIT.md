@@ -15,7 +15,7 @@
 
 | Finding | Status (2026-12-15) |
 |---|---|
-| D-01 (aws-lc-sys + tracked machine-specific `.cargo/config.toml`) | **Fixed & verified** — `rustls`/`tokio-rustls` now `default-features = false` + `ring`; config deleted; `Cargo.lock` free of `aws-lc`; 150 tests pass on host-default (MSVC) target, in a fresh `CARGO_TARGET_DIR` (clean-clone simulation), and on `x86_64-pc-windows-gnu`; release exe lands at `backend/target/release/mymouse-backend.exe` (5,009,920 B) as electron-builder expects |
+| D-01 (aws-lc-sys + tracked machine-specific `.cargo/config.toml`) | **Fixed & verified** — `rustls`/`tokio-rustls` now `default-features = false` + `ring`; config deleted; `Cargo.lock` free of `aws-lc`; 150 tests pass on host-default (MSVC) target, in a fresh `CARGO_TARGET_DIR` (clean-clone simulation), and on `x86_64-pc-windows-gnu`; release exe lands where electron-builder expects it (`backend/target/release/` at the time of the fix; `myMouse/target/release/` since the P1-12 workspace migration, 2026-12-15) |
 | D-02 (README "no Android SDK") | **Fixed** — README + `docs/limitations.md` now state the verified build/test facts |
 | D-03 (android README "wrapper is a placeholder") | **Fixed** — wrapper claims corrected to match the git index |
 | D-09 (dual docs trees) | **Fixed** — single repo-root `docs/` tree; links + `benchmark.ps1` report path updated |
@@ -587,7 +587,12 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
 10. ~~`docs/security/THREAT_MODEL.md`~~ **Done 2026-12-15.**
 11. ~~D-15: `// SAFETY:` comments on every `unsafe` block.~~ **Done 2026-12-15** (all 18
     occurrences; the three ignored `Release`-path `SendInput` returns now log short counts).
-12. Cargo workspace so one command runs every Rust test.
+12. ~~Cargo workspace so one command runs every Rust test.~~ **Done 2026-12-15** — virtual
+    workspace `myMouse/Cargo.toml` (resolver 2, 3 members), one `Cargo.lock` replacing three,
+    output moves `backend/target` → `myMouse/target`; all referencing paths (package.json
+    `extraResources`, `installer/verify.ps1`, `scripts/smoke-two-instances.ps1`,
+    `scripts/benchmark.ps1`, electron dev-spawn in `main.ts`, CI artifact validation) updated
+    in the same commit.
 
 **P2 — real product gaps (Phase 1–2 of the prompt)**
 13. Return-to-local re-entry + DPI-corrected mapping.

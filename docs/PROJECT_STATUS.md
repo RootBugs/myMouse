@@ -38,13 +38,15 @@ All on branch `bot/integrated`, each verified before commit:
 | `1cf07ca` | **CI**: 7-job GitHub Actions workflow + `deny.toml` supply-chain gates + `license` fields; all gates verified green locally |
 | `ce433a6` | **P1 9/10**: `FEATURE_VERIFICATION_MATRIX.md` (three-state) + `THREAT_MODEL.md` |
 | `b709682` | **D-15**: `// SAFETY:` on all 18 `unsafe` sites; release-path `SendInput` short counts logged |
+| `d271c47` | **Required docs**: `ARCHITECTURE.md`, `IMPLEMENTATION_ROADMAP.md`, `KNOWN_LIMITATIONS.md`, this file; superseded banners on the old limitations/roadmap docs |
+| (next) | **P1 12**: Cargo workspace — one lock + one `target/`, all path references updated, full suite + deny + smoke + dist re-verified |
 
 ## Next up (plan: `docs/audit/INITIAL_AUDIT.md` §12)
 
-1. **Required docs:** `ARCHITECTURE.md`, `IMPLEMENTATION_ROADMAP.md` (this file and
-   `KNOWN_LIMITATIONS.md` done).
-2. **P1 12:** Cargo workspace (3 crates → one command) — requires coordinated updates to
-   installer/scripts/package.json/CI paths and full dist re-verification.
+1. ~~**Required docs:** `ARCHITECTURE.md`, `IMPLEMENTATION_ROADMAP.md`, `KNOWN_LIMITATIONS.md`,
+   `PROJECT_STATUS.md`~~ **Done 2026-12-15.**
+2. ~~**P1 12:** Cargo workspace~~ **Done 2026-12-15** — one lock + one `target/`, all path
+   references updated, full verification re-run (see the commit ledger above).
 3. **P1 8b:** devDependency major bumps to clear the 22 remaining npm audit findings.
 4. **Open-source prep:** CONTRIBUTING / CODE_OF_CONDUCT / CHANGELOG, `.github` issue+PR
    templates, README rewrite, THIRD-PARTY-NOTICES, and the first push that actually runs CI.

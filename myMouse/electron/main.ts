@@ -76,7 +76,7 @@ function scheduleRespawn(): void {
 function startBackend(): void {
   const exe = app.isPackaged
     ? path.join(process.resourcesPath, 'mymouse-backend.exe')
-    : path.join(__dirname, '..', 'backend', 'target', 'debug', 'mymouse-backend.exe');
+    : path.join(__dirname, '..', 'target', 'debug', 'mymouse-backend.exe');
 
   const child = spawn(exe, ['--ipc', 'stdio'], { stdio: ['pipe', 'pipe', 'pipe'] });
   backend = child;
