@@ -26,7 +26,8 @@
 | D-14 (swallowed save/persist/OS-write failures) | **Fixed & verified** — settings RPCs and the F2 emergency-stop notification now report `persisted: <bool>` and log failures; `clipboardUpdate.applied` reflects the real `clipboard::os::write()` result; the two-instance test's `applied == true` assertion (which encoded the bug) corrected to `false` for test mode; 150 backend tests green (2026-12-15) |
 | D-06 (`cargo fmt` red on all 3 crates) | **Fixed & verified** — one mechanical `cargo fmt` pass (19 files); all three `--check` exit **0**; full test suite re-run green (2026-12-15) |
 | D-15 (zero `// SAFETY:` comments, ignored release-path `SendInput` returns) | **Fixed & verified** — all 18 `unsafe` occurrences documented with invariants; the 3 ignored release-path `SendInput` counts now log `sent/expected`; fmt check + backend 150 green (2026-12-15) |
-| D-05, D-07..D-08, D-11..D-13, D-17..D-18 | **Open** — see §12 for the prioritized plan |
+| D-07 (stale benchmark report) | **Fixed & verified** — `npm run benchmark` re-run at HEAD 2026-12-15 (exit 0): fresh dated numbers, real log paths, honest reconnect disclaimer kept; generator footer link corrected to IMPLEMENTATION_ROADMAP |
+| D-05, D-08 (partial: banners done, inner drift remains), D-11..D-13, D-17..D-18 | **Open** — see §12 for the prioritized plan |
 
 ---
 
@@ -187,7 +188,7 @@ on all three but reports warnings (details in §7). The baseline audit recorded 
 **Resolution:** one mechanical `cargo fmt` pass across all three crates (19 files, no semantic
 change) — all three `--check` now exit **0**; full test suite re-run green afterwards.
 
-### D-07 — MINOR · Benchmark report is stale and embeds a foreign absolute path
+### D-07 — MINOR · Benchmark report is stale and embeds a foreign absolute path — **RESOLVED 2026-12-15**
 
 `docs/benchmarks.md` was auto-written 2026-11-27, records a **pre-review** sample, and
 contains absolute paths from a workspace layout that no longer exists (`...\myMouse\backend\...`
@@ -195,6 +196,15 @@ vs the actual `...\myMouse-integrated\myMouse\backend\...`). `docs/phase1-audit.
 *different* set of numbers (8.9 ms vs 30.67 ms). Reconnect is honestly reported as unmeasured.
 **Action:** re-run `npm run benchmark` at HEAD with a date/host label, or keep the disclaimer and
 remove the divergent second set of numbers.
+
+**Resolution:** re-ran `npm run benchmark` at HEAD (exit 0) — the report now carries
+`Measured: 2026-12-15T01:49Z`, current numbers (input 21.72 ms, clipboard 13.227 Mbit/s,
+file 16.978 Mbit/s, cold connect 151.67 ms, reconnect honestly `not measured`), and log paths
+that actually exist at the current layout (`myMouse/target/benchmark-logs/…`). The report's
+reconnect disclaimer and loopback-only framing were kept. The divergent numbers remain only in
+`docs/phase1-audit.md`, which carries a superseded banner (dated record policy, D-08). The
+generator (`scripts/benchmark.ps1`) was also fixed: its footer linked the superseded
+`product-roadmap.md`, now `IMPLEMENTATION_ROADMAP.md`.
 
 ### D-08 — MINOR · Stale checkbox / version drift across plans
 

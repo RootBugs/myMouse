@@ -289,7 +289,7 @@ Logs: ``$logDir``
 Reconnect time is intentionally reported as unmeasured. Test mode starts one
 outbound connection and does not retry after a peer disappears; claiming a
 reconnect number from this harness would be dishonest. See
-[product-roadmap.md](product-roadmap.md) rank 7.
+[IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) milestone M2.
 "@
   [System.IO.File]::WriteAllText($reportPath, $report)
   Write-Host "OK: benchmark wrote $reportPath"
