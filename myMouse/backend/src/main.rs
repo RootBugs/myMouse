@@ -163,7 +163,11 @@ pub(crate) fn load_input_stopped(config_dir: &std::path::Path) -> bool {
                 // Tolerate `{"stopped": true}` shape as well as bare `true`.
                 serde_json::from_str::<serde_json::Value>(&contents)
                     .ok()
-                    .and_then(|v| v.get("stopped").and_then(Value::as_bool).or_else(|| v.as_bool()))
+                    .and_then(|v| {
+                        v.get("stopped")
+                            .and_then(Value::as_bool)
+                            .or_else(|| v.as_bool())
+                    })
             })
             .unwrap_or(true),
         Err(err) if err.kind() == io::ErrorKind::NotFound => false,
@@ -181,7 +185,10 @@ pub(crate) fn persist_input_stopped(config_dir: &std::path::Path, stopped: bool)
         .unwrap_or_default()
         .as_nanos();
     let tmp = path.with_extension(format!("tmp-{}-{nonce}", std::process::id()));
-    std::fs::write(&tmp, serde_json::to_string(&stopped).unwrap_or_else(|_| "false".into()))?;
+    std::fs::write(
+        &tmp,
+        serde_json::to_string(&stopped).unwrap_or_else(|_| "false".into()),
+    )?;
     std::fs::rename(tmp, path)
 }
 
@@ -248,8 +255,8 @@ fn apply_layout_params(state: &mut AppState, params: &Value) -> Result<Layout, S
     let raw = params
         .get("layout")
         .ok_or_else(|| "missing layout".to_string())?;
-    let layout: Layout = serde_json::from_value(raw.clone())
-        .map_err(|error| format!("invalid layout: {error}"))?;
+    let layout: Layout =
+        serde_json::from_value(raw.clone()).map_err(|error| format!("invalid layout: {error}"))?;
     layout.validate()?;
     layout.save(state.config_dir.join("layout.json"))?;
     state.layout.write().unwrap().replace(layout.clone());
@@ -264,13 +271,19 @@ pub(crate) fn clipboard_message_from_params(
         "image" => ClipboardKind::Image,
         _ => ClipboardKind::Text,
     };
-    let text = params.get("text").and_then(Value::as_str).map(str::to_string);
+    let text = params
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let data_base64 = params
         .get("dataBase64")
         .and_then(Value::as_str)
         .or_else(|| params.get("data_base64").and_then(Value::as_str))
         .map(str::to_string);
-    let mime = params.get("mime").and_then(Value::as_str).map(str::to_string);
+    let mime = params
+        .get("mime")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     manager.build_update(ClipboardSnapshot {
         kind,
         text,
@@ -377,7 +390,10 @@ async fn handle_request(
         }
         "pairDiscovered" => {
             let peer_id = params.get("peerId").and_then(Value::as_str).unwrap_or("");
-            let verified = params.get("verified").and_then(Value::as_bool).unwrap_or(false);
+            let verified = params
+                .get("verified")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let supplied_fp = params
                 .get("fingerprint")
                 .and_then(Value::as_str)
@@ -394,7 +410,12 @@ async fn handle_request(
             let fingerprint = supplied_fp.to_ascii_lowercase();
             let (address, port, advertised_fp) = {
                 let st = state.lock().unwrap();
-                match st.discovered.read().ok().and_then(|map| map.get(peer_id).cloned()) {
+                match st
+                    .discovered
+                    .read()
+                    .ok()
+                    .and_then(|map| map.get(peer_id).cloned())
+                {
                     Some(peer) => (peer.address, peer.port, peer.fingerprint),
                     None => {
                         return rpc_err(id, "peer was not discovered");
@@ -413,7 +434,10 @@ async fn handle_request(
                 let st = state.lock().unwrap();
                 if let Some(pinned) = st.trust.fingerprint(peer_id) {
                     if !pinned.eq_ignore_ascii_case(&fingerprint) {
-                        return rpc_err(id, "peer fingerprint changed; revoke the old device first");
+                        return rpc_err(
+                            id,
+                            "peer fingerprint changed; revoke the old device first",
+                        );
                     }
                 }
             }
@@ -428,8 +452,9 @@ async fn handle_request(
                     // The remote listener is gated: it will not dispatch any
                     // application data until it sees our trusted Hello. The
                     // ticket binds that Hello to this exact connection.
-                    if let Err(error) =
-                        network.send_to_connection(hello_message(state), ticket).await
+                    if let Err(error) = network
+                        .send_to_connection(hello_message(state), ticket)
+                        .await
                     {
                         return rpc_err(id, &format!("peer rejected handshake: {error}"));
                     }
@@ -469,7 +494,10 @@ async fn handle_request(
             if !is_valid_id(&peer_id) {
                 return rpc_err(id, "invalid peer device id");
             }
-            let verified = params.get("verified").and_then(Value::as_bool).unwrap_or(false);
+            let verified = params
+                .get("verified")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if !verified {
                 return rpc_err(id, "refusing unverified peer: confirm the fingerprint out of band before connecting");
             }
@@ -489,13 +517,17 @@ async fn handle_request(
                 return rpc_err(id, "address must be host:port");
             };
             let pinned = fingerprint.to_ascii_lowercase();
-            match network.connect(address, pinned.clone(), peer_id.clone()).await {
+            match network
+                .connect(address, pinned.clone(), peer_id.clone())
+                .await
+            {
                 Ok(ticket) => {
                     // Pinning authenticates the TLS peer; the Hello carries our
                     // device identity through the remote trust gate and is bound
                     // to the connection that this RPC just created.
-                    if let Err(error) =
-                        network.send_to_connection(hello_message(state), ticket).await
+                    if let Err(error) = network
+                        .send_to_connection(hello_message(state), ticket)
+                        .await
                     {
                         return rpc_err(id, &format!("peer rejected handshake: {error}"));
                     }
@@ -558,9 +590,15 @@ async fn handle_request(
                 .get("fingerprint")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let verified = params.get("verified").and_then(Value::as_bool).unwrap_or(false);
+            let verified = params
+                .get("verified")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if !verified {
-                return rpc_err(id, "verify the full fingerprint out of band before approving");
+                return rpc_err(
+                    id,
+                    "verify the full fingerprint out of band before approving",
+                );
             }
             if !is_valid_id(peer_id) {
                 return rpc_err(id, "invalid peer device id");
@@ -590,7 +628,10 @@ async fn handle_request(
                         &pinned.to_ascii_lowercase(),
                         &fingerprint.to_ascii_lowercase(),
                     ) {
-                        return rpc_err(id, "peer fingerprint changed; revoke the old device first");
+                        return rpc_err(
+                            id,
+                            "peer fingerprint changed; revoke the old device first",
+                        );
                     }
                 }
                 // Keep the approved session until the bound peer presents the
@@ -641,7 +682,10 @@ async fn handle_request(
                 "message": "remote input stopped",
                 "persisted": persisted.is_ok(),
             }));
-            rpc_ok(id, json!({ "ok": true, "enabled": false, "persisted": persisted.is_ok() }));
+            rpc_ok(
+                id,
+                json!({ "ok": true, "enabled": false, "persisted": persisted.is_ok() }),
+            );
         }
         "resumeInput" => {
             network.set_input_enabled(true);
@@ -658,7 +702,10 @@ async fn handle_request(
                 "message": "remote input resumed",
                 "persisted": persisted.is_ok(),
             }));
-            rpc_ok(id, json!({ "ok": true, "enabled": true, "persisted": persisted.is_ok() }));
+            rpc_ok(
+                id,
+                json!({ "ok": true, "enabled": true, "persisted": persisted.is_ok() }),
+            );
         }
         "revokeDevice" | "revokePairing" => {
             let peer_id = params.get("peerId").and_then(Value::as_str).unwrap_or("");
@@ -703,10 +750,16 @@ async fn handle_request(
                 }));
             }
             if let Err(error) = save_result {
-                return rpc_err(id, &format!("device revoked in memory but trust store was not persisted: {error}"));
+                return rpc_err(
+                    id,
+                    &format!("device revoked in memory but trust store was not persisted: {error}"),
+                );
             }
             if let Some(false) = persisted_stop {
-                return rpc_err(id, "device revoked but emergency-stop state could not be persisted");
+                return rpc_err(
+                    id,
+                    "device revoked but emergency-stop state could not be persisted",
+                );
             }
             rpc_ok(id, json!({ "ok": true }));
         }
@@ -716,10 +769,22 @@ async fn handle_request(
                 return rpc_err(id, "invalid peer device id");
             }
             let caps = Capabilities {
-                input: params.get("input").and_then(Value::as_bool).unwrap_or(false),
-                clipboard: params.get("clipboard").and_then(Value::as_bool).unwrap_or(false),
-                files: params.get("files").and_then(Value::as_bool).unwrap_or(false),
-                screen: params.get("screen").and_then(Value::as_bool).unwrap_or(false),
+                input: params
+                    .get("input")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                clipboard: params
+                    .get("clipboard")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                files: params
+                    .get("files")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                screen: params
+                    .get("screen")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
             };
             let (updated, saved) = {
                 let mut st = state.lock().unwrap();
@@ -737,7 +802,12 @@ async fn handle_request(
             }
             match saved {
                 Some(Ok(())) => rpc_ok(id, json!({ "ok": true })),
-                Some(Err(error)) => rpc_err(id, &format!("capabilities changed in memory but trust store was not persisted: {error}")),
+                Some(Err(error)) => rpc_err(
+                    id,
+                    &format!(
+                        "capabilities changed in memory but trust store was not persisted: {error}"
+                    ),
+                ),
                 None => rpc_err(id, "unknown device"),
             }
         }
@@ -781,7 +851,9 @@ async fn handle_request(
             let mut st = state.lock().unwrap();
             let persisted = apply_file_transfer_settings(&mut st, &params);
             if let Err(error) = &persisted {
-                eprintln!("mymouse: file-transfer settings applied in memory but NOT saved: {error}");
+                eprintln!(
+                    "mymouse: file-transfer settings applied in memory but NOT saved: {error}"
+                );
             }
             rpc_ok(
                 id,
@@ -790,10 +862,16 @@ async fn handle_request(
         }
         "listTransfers" => {
             let st = state.lock().unwrap();
-            rpc_ok(id, json!({ "ok": true, "transfers": st.transfers.history() }));
+            rpc_ok(
+                id,
+                json!({ "ok": true, "transfers": st.transfers.history() }),
+            );
         }
         "acceptTransfer" => {
-            let transfer_id = params.get("transferId").and_then(Value::as_str).unwrap_or("");
+            let transfer_id = params
+                .get("transferId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let (peer, messages) = {
                 let mut st = state.lock().unwrap();
                 let peer = st
@@ -823,8 +901,14 @@ async fn handle_request(
             }
         }
         "rejectTransfer" => {
-            let transfer_id = params.get("transferId").and_then(Value::as_str).unwrap_or("");
-            let reason = params.get("reason").and_then(Value::as_str).map(|s| s.to_string());
+            let transfer_id = params
+                .get("transferId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let reason = params
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string());
             let (peer, messages) = {
                 let mut st = state.lock().unwrap();
                 let peer = st
@@ -870,7 +954,10 @@ async fn handle_request(
                     // from the same resolved value or the accept-side gate
                     // rejects every UI file transfer.
                     if let Err(error) = network
-                        .send_to(Message::FileTransferOffer(offer.clone()), Some(peer.clone()))
+                        .send_to(
+                            Message::FileTransferOffer(offer.clone()),
+                            Some(peer.clone()),
+                        )
                         .await
                     {
                         {
@@ -908,7 +995,10 @@ async fn handle_request(
             #[cfg(windows)]
             {
                 let snapshot = clipboard::os::read();
-                rpc_ok(id, json!({ "ok": true, "snapshot": snapshot.map(|s| json!({"kind": format!("{:?}", s.kind).to_lowercase(), "text": s.text, "dataBase64": s.data_base64, "mime": s.mime})) }));
+                rpc_ok(
+                    id,
+                    json!({ "ok": true, "snapshot": snapshot.map(|s| json!({"kind": format!("{:?}", s.kind).to_lowercase(), "text": s.text, "dataBase64": s.data_base64, "mime": s.mime})) }),
+                );
             }
             #[cfg(not(windows))]
             {
@@ -1114,9 +1204,7 @@ async fn run_ipc() -> Result<(), String> {
         // be able to see `persisted: false`.
         let persisted = persist_input_stopped(&stop_config, true);
         if let Err(error) = &persisted {
-            eprintln!(
-                "mymouse: EMERGENCY-STOP state could not be persisted to disk: {error}"
-            );
+            eprintln!("mymouse: EMERGENCY-STOP state could not be persisted to disk: {error}");
         }
         emit(json!({
             "notification": "inputState",
@@ -1174,13 +1262,17 @@ async fn run_ipc() -> Result<(), String> {
     }
     let listener_state = state.clone();
     let listener_network = network.clone();
-    tokio::spawn(accept_inbound_loop(server, listener_state, listener_network));
+    tokio::spawn(accept_inbound_loop(
+        server,
+        listener_state,
+        listener_network,
+    ));
 
     // Advertising the real listener and fingerprint over mDNS gives the UI a
     // peer to pair with; the fingerprint still requires out-of-band approval.
     let device_name = state.lock().unwrap().device_name.clone();
-    if let Ok(mut discovered) =
-        discovery::Discovery::new(&device_id, &device_name).start(listen_port, identity.fingerprint())
+    if let Ok(mut discovered) = discovery::Discovery::new(&device_id, &device_name)
+        .start(listen_port, identity.fingerprint())
     {
         let discovery_state = state.clone();
         tokio::spawn(async move {
@@ -1320,9 +1412,18 @@ mod tests {
         // stopInput -> persisted stopped + injection gated off + paused.
         handle_request(&state, &network, 1, &json!({ "method": "stopInput" })).await;
         assert!(!network.input_enabled(), "injection gate must close");
-        assert!(load_input_stopped(&config_dir), "stopped state must persist");
         assert!(
-            !state.lock().unwrap().input_bridge.lock().unwrap().forwarding,
+            load_input_stopped(&config_dir),
+            "stopped state must persist"
+        );
+        assert!(
+            !state
+                .lock()
+                .unwrap()
+                .input_bridge
+                .lock()
+                .unwrap()
+                .forwarding,
             "forwarding must be paused"
         );
 
@@ -1332,9 +1433,18 @@ mod tests {
         // resumeInput -> persisted resumed + injection re-enabled + resumed.
         handle_request(&state, &network, 2, &json!({ "method": "resumeInput" })).await;
         assert!(network.input_enabled(), "injection gate must reopen");
-        assert!(!load_input_stopped(&config_dir), "resumed state must persist");
         assert!(
-            state.lock().unwrap().input_bridge.lock().unwrap().forwarding,
+            !load_input_stopped(&config_dir),
+            "resumed state must persist"
+        );
+        assert!(
+            state
+                .lock()
+                .unwrap()
+                .input_bridge
+                .lock()
+                .unwrap()
+                .forwarding,
             "forwarding must resume"
         );
     }
@@ -1563,8 +1673,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut app = AppState::new(dir.path().to_path_buf()).unwrap();
         app.trust.grant("pc-c", Capabilities::all());
-        app.settings.file_transfer.save_dir = dir.path().join("downloads").to_string_lossy().to_string();
-        app.transfers.set_settings(app.settings.file_transfer.clone());
+        app.settings.file_transfer.save_dir =
+            dir.path().join("downloads").to_string_lossy().to_string();
+        app.transfers
+            .set_settings(app.settings.file_transfer.clone());
         let transfer_id = "incoming-from-c-accept";
         app.transfers.handle_offer(
             mymouse_protocol::FileOffer {
@@ -1641,8 +1753,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut app = AppState::new(dir.path().to_path_buf()).unwrap();
         app.trust.grant("pc-c", Capabilities::all());
-        app.settings.file_transfer.save_dir = dir.path().join("downloads").to_string_lossy().to_string();
-        app.transfers.set_settings(app.settings.file_transfer.clone());
+        app.settings.file_transfer.save_dir =
+            dir.path().join("downloads").to_string_lossy().to_string();
+        app.transfers
+            .set_settings(app.settings.file_transfer.clone());
         let transfer_id = "incoming-from-c-reject";
         app.transfers.handle_offer(
             mymouse_protocol::FileOffer {
@@ -1817,11 +1931,7 @@ mod tests {
         let state = Arc::new(Mutex::new(state));
 
         assert_eq!(
-            authorize_inbound_hello(
-                &state,
-                &hello(PROTOCOL_VERSION, "pc-b"),
-                Some(pin.as_str())
-            ),
+            authorize_inbound_hello(&state, &hello(PROTOCOL_VERSION, "pc-b"), Some(pin.as_str())),
             Some("pc-b".to_string())
         );
         assert_eq!(
@@ -1906,7 +2016,10 @@ mod tests {
         )
         .await
         .unwrap();
-        trusted.send(&hello(PROTOCOL_VERSION, "pc-b")).await.unwrap();
+        trusted
+            .send(&hello(PROTOCOL_VERSION, "pc-b"))
+            .await
+            .unwrap();
         let mut accepted = server.accept().await.unwrap();
         assert_eq!(
             gate_inbound_stream(&state, &mut accepted).await,
@@ -1941,19 +2054,23 @@ mod tests {
         .await
         .unwrap();
         early_data
-            .send(&Message::ClipboardUpdate(mymouse_protocol::ClipboardPayload {
-                device_id: "pc-b".to_string(),
-                kind: mymouse_protocol::ClipboardKind::Text,
-                text: Some("early clipboard data".to_string()),
-                data_base64: None,
-                mime: None,
-                timestamp_ms: 1,
-                seq: 1,
-            }))
+            .send(&Message::ClipboardUpdate(
+                mymouse_protocol::ClipboardPayload {
+                    device_id: "pc-b".to_string(),
+                    kind: mymouse_protocol::ClipboardKind::Text,
+                    text: Some("early clipboard data".to_string()),
+                    data_base64: None,
+                    mime: None,
+                    timestamp_ms: 1,
+                    seq: 1,
+                },
+            ))
             .await
             .unwrap();
         let mut rejected_data = server.accept().await.unwrap();
-        assert!(gate_inbound_stream(&state, &mut rejected_data).await.is_err());
+        assert!(gate_inbound_stream(&state, &mut rejected_data)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -1967,7 +2084,10 @@ mod tests {
             let mut session = pairing::PairSession::new(&st.device_id);
             let _ = session.bind_peer("pc-b", &bound_fingerprint);
             let code = session.code().to_string();
-            st.pairing_sessions.lock().unwrap().insert(code.clone(), session);
+            st.pairing_sessions
+                .lock()
+                .unwrap()
+                .insert(code.clone(), session);
             code
         };
         let device_id = state.lock().unwrap().device_id.clone();
@@ -2005,7 +2125,10 @@ mod tests {
             let session = sessions
                 .get(&code)
                 .expect("a rejected approval must not consume the session");
-            assert!(!session.approved(), "a mismatched peer must not approve the session");
+            assert!(
+                !session.approved(),
+                "a mismatched peer must not approve the session"
+            );
         }
         shutdown_runtime(&network, || {});
     }
@@ -2020,7 +2143,10 @@ mod tests {
             let mut session = pairing::PairSession::new(&st.device_id);
             let _ = session.bind_peer("pc-b", &fingerprint);
             let code = session.code().to_string();
-            st.pairing_sessions.lock().unwrap().insert(code.clone(), session);
+            st.pairing_sessions
+                .lock()
+                .unwrap()
+                .insert(code.clone(), session);
             code
         };
         let device_id = state.lock().unwrap().device_id.clone();
@@ -2050,7 +2176,10 @@ mod tests {
 
         {
             let st = state.lock().unwrap();
-            assert!(st.trust.is_trusted("pc-b"), "the bound peer must gain trust");
+            assert!(
+                st.trust.is_trusted("pc-b"),
+                "the bound peer must gain trust"
+            );
             assert_eq!(
                 st.trust.fingerprint("pc-b"),
                 Some(fingerprint.to_ascii_lowercase().as_str()),
@@ -2058,7 +2187,9 @@ mod tests {
             );
             let sessions = st.pairing_sessions.lock().unwrap();
             assert!(
-                sessions.get(&code).is_some_and(|session| session.approved()),
+                sessions
+                    .get(&code)
+                    .is_some_and(|session| session.approved()),
                 "the approved session must remain available for the PairCode acknowledgement"
             );
         }

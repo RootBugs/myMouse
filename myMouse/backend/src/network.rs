@@ -97,7 +97,9 @@ fn transfer_message_target(message: &Message) -> Option<(&str, TransferOwnership
         Message::FileTransferCancel { transfer_id, .. } => {
             Some((transfer_id, TransferOwnership::Either))
         }
-        Message::FileTransferChunk(chunk) => Some((&chunk.transfer_id, TransferOwnership::Incoming)),
+        Message::FileTransferChunk(chunk) => {
+            Some((&chunk.transfer_id, TransferOwnership::Incoming))
+        }
         Message::FileTransferComplete { transfer_id } => {
             Some((transfer_id, TransferOwnership::Incoming))
         }
@@ -113,11 +115,7 @@ fn reject_message(device_id: &str, reason: &str) -> serde_json::Value {
     })
 }
 
-fn message_allowed_by_ownership(
-    state: &AppState,
-    peer_device_id: &str,
-    message: &Message,
-) -> bool {
+fn message_allowed_by_ownership(state: &AppState, peer_device_id: &str, message: &Message) -> bool {
     match transfer_message_target(message) {
         None => true,
         Some((transfer_id, TransferOwnership::Outgoing)) => {
@@ -375,7 +373,11 @@ impl PeerRuntimeHandle {
 
     pub async fn connected(&self) -> bool {
         let (ack_tx, ack_rx) = oneshot::channel();
-        if self.commands.send(RuntimeCommand::Status { ack: ack_tx }).is_err() {
+        if self
+            .commands
+            .send(RuntimeCommand::Status { ack: ack_tx })
+            .is_err()
+        {
             return false;
         }
         match tokio::time::timeout(SEND_ACK_TIMEOUT, ack_rx).await {
@@ -676,9 +678,7 @@ impl PeerRuntime {
                 let is_input_up = is_key_or_button_up_message(&message);
                 // Default sends follow the one active peer chosen by the
                 // runtime; they never fall through to arbitrary connections.
-                let effective = target.or_else(|| {
-                    self.active_peer_id.lock().unwrap().clone()
-                });
+                let effective = target.or_else(|| self.active_peer_id.lock().unwrap().clone());
                 let Some(key) = select_send_key(&self.connections, effective.as_deref()) else {
                     // No peer to deliver to: never best-effort Ok. A key/button
                     // UP that cannot be delivered releases local held input.
@@ -691,7 +691,10 @@ impl PeerRuntime {
                 // data to peers that did not request it. An explicit target
                 // keeps handoff frames from crossing peer connections.
                 if let Some(connection) = self.connections.get(&key) {
-                    let frame = OutgoingFrame { message, ack: Some(ack) };
+                    let frame = OutgoingFrame {
+                        message,
+                        ack: Some(ack),
+                    };
                     if is_input {
                         // Input ordering + key-up safety: no silent drop. We
                         // do NOT report sent unless the frame is queued. For a
@@ -825,9 +828,10 @@ impl PeerRuntime {
                     return;
                 };
                 if let Some(connection) = self.connections.get(&key) {
-                    if let Err(error) =
-                        connection.tx.try_send(OutgoingFrame { message, ack: Some(ack) })
-                    {
+                    if let Err(error) = connection.tx.try_send(OutgoingFrame {
+                        message,
+                        ack: Some(ack),
+                    }) {
                         // The ack rides inside the frame; surface failure
                         // instead of silently dropping it.
                         let (reason, frame) = match error {
@@ -1213,9 +1217,7 @@ impl PeerRuntime {
     fn dispatch(&mut self, frame: InboundFrame) {
         // Frames from a replaced outbound connection are discarded even if
         // its reader was still draining buffered data.
-        if frame.key == PeerKey::Outbound
-            && frame.generation != self.active_outbound_generation
-        {
+        if frame.key == PeerKey::Outbound && frame.generation != self.active_outbound_generation {
             return;
         }
         // ConnectionClosed travels on a separate channel, so a frame can be
@@ -1232,19 +1234,20 @@ impl PeerRuntime {
         // judged against the peer that actually injected input, so another
         // peer's traffic cannot mask the silence we care about.
         let peer_id = frame.peer_device_id.clone();
-        self.last_peer_frames.insert(peer_id.clone(), Instant::now());
+        self.last_peer_frames
+            .insert(peer_id.clone(), Instant::now());
         if self.watchdog_notified_for.as_deref() == Some(peer_id.as_str()) {
             self.watchdog_notified_for = None;
         }
         let capabilities = {
             let state = self.state.lock().unwrap();
-            state
-                .trust
-                .capabilities(&frame.peer_device_id)
-                .cloned()
+            state.trust.capabilities(&frame.peer_device_id).cloned()
         };
         if !message_allowed_by_capabilities(capabilities.as_ref(), &frame.message) {
-            emit(reject_message(&frame.peer_device_id, "capability not granted"));
+            emit(reject_message(
+                &frame.peer_device_id,
+                "capability not granted",
+            ));
             return;
         }
         let ownership_allowed = {
@@ -1263,9 +1266,7 @@ impl PeerRuntime {
             Message::ClipboardUpdate(payload) => {
                 let snapshot = {
                     let state = self.state.lock().unwrap();
-                    state
-                        .clipboard
-                        .accept_remote(&payload, &source_device_id)
+                    state.clipboard.accept_remote(&payload, &source_device_id)
                 };
                 // D-14: `applied` must reflect the real OS clipboard write,
                 // not merely the presence of a snapshot — a failed write used
@@ -1341,7 +1342,10 @@ impl PeerRuntime {
                     Err(error) => self.fail_transfer(&transfer_id, &error.to_string()),
                 }
             }
-            Message::FileTransferReject { transfer_id, reason } => {
+            Message::FileTransferReject {
+                transfer_id,
+                reason,
+            } => {
                 let record = {
                     let mut state = self.state.lock().unwrap();
                     state.transfers.handle_reject(&transfer_id, reason)
@@ -1384,7 +1388,10 @@ impl PeerRuntime {
                     Err(error) => self.fail_transfer(&transfer_id, &error.to_string()),
                 }
             }
-            Message::FileTransferCancel { transfer_id, reason } => {
+            Message::FileTransferCancel {
+                transfer_id,
+                reason,
+            } => {
                 let record = {
                     let mut state = self.state.lock().unwrap();
                     state.transfers.handle_cancel(&transfer_id, reason)
@@ -1407,10 +1414,8 @@ impl PeerRuntime {
                                 let presented_fingerprint =
                                     frame.peer_fingerprint.as_deref().unwrap_or("");
                                 if session.matches(&code)
-                                    && session.is_bound_to(
-                                        &frame.peer_device_id,
-                                        presented_fingerprint,
-                                    )
+                                    && session
+                                        .is_bound_to(&frame.peer_device_id, presented_fingerprint)
                                     && session.approved()
                                     && session.consume()
                                 {
@@ -1534,7 +1539,13 @@ pub fn start(
     os_integration: bool,
     input_gate: Arc<AtomicBool>,
 ) -> PeerRuntimeHandle {
-    PeerRuntime::start(state, local_device_id, peer_device_id, os_integration, input_gate)
+    PeerRuntime::start(
+        state,
+        local_device_id,
+        peer_device_id,
+        os_integration,
+        input_gate,
+    )
 }
 
 fn spawn_connection(
@@ -1706,7 +1717,10 @@ mod tests {
             crate::AppState::new(dir.path().to_path_buf()).unwrap(),
         ));
         let (mut runtime, connected, active) = test_runtime(state);
-        for (key, peer) in [(PeerKey::Accepted(1), "pc-b"), (PeerKey::Accepted(2), "pc-c")] {
+        for (key, peer) in [
+            (PeerKey::Accepted(1), "pc-b"),
+            (PeerKey::Accepted(2), "pc-c"),
+        ] {
             let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
             runtime.connections.insert(
                 key,
@@ -1746,22 +1760,20 @@ mod tests {
 
         let (client_a, _server_a) = tokio::io::duplex(64);
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime
-            .handle_command(RuntimeCommand::AttachOutbound {
-                stream: crate::transport::PeerStream::from_test_duplex(client_a),
-                peer_device_id: "pc-b".into(),
-                ack: ack_tx,
-            });
+        runtime.handle_command(RuntimeCommand::AttachOutbound {
+            stream: crate::transport::PeerStream::from_test_duplex(client_a),
+            peer_device_id: "pc-b".into(),
+            ack: ack_tx,
+        });
         let ticket_a = ack_rx.await.unwrap();
 
         let (client_b, _server_b) = tokio::io::duplex(64);
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime
-            .handle_command(RuntimeCommand::AttachOutbound {
-                stream: crate::transport::PeerStream::from_test_duplex(client_b),
-                peer_device_id: "pc-c".into(),
-                ack: ack_tx,
-            });
+        runtime.handle_command(RuntimeCommand::AttachOutbound {
+            stream: crate::transport::PeerStream::from_test_duplex(client_b),
+            peer_device_id: "pc-c".into(),
+            ack: ack_tx,
+        });
         let _ticket_b = ack_rx.await.unwrap();
 
         // Observe writes on the live connection while keeping its real ticket.
@@ -1780,19 +1792,21 @@ mod tests {
         );
 
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime
-            .handle_command(RuntimeCommand::SendToConnection {
-                message: Message::Hello {
-                    version: 2,
-                    device_id: "pc-a".into(),
-                    name: "A".into(),
-                },
-                ticket: ticket_a,
-                ack: ack_tx,
-            });
+        runtime.handle_command(RuntimeCommand::SendToConnection {
+            message: Message::Hello {
+                version: 2,
+                device_id: "pc-a".into(),
+                name: "A".into(),
+            },
+            ticket: ticket_a,
+            ack: ack_tx,
+        });
 
         let result = ack_rx.await.unwrap();
-        assert!(result.is_err(), "a Hello bound to a replaced connection must fail");
+        assert!(
+            result.is_err(),
+            "a Hello bound to a replaced connection must fail"
+        );
         assert!(
             new_rx.try_recv().is_err(),
             "a stale Hello must never be written to the replacement peer"
@@ -1805,7 +1819,10 @@ mod tests {
         connections.insert(PeerKey::Outbound, connection("pc-a"));
         connections.insert(PeerKey::Accepted(1), connection("pc-b"));
 
-        assert_eq!(peer_keys_for_device(&connections, "pc-b"), vec![PeerKey::Accepted(1)]);
+        assert_eq!(
+            peer_keys_for_device(&connections, "pc-b"),
+            vec![PeerKey::Accepted(1)]
+        );
         assert!(peer_keys_for_device(&connections, "missing").is_empty());
     }
 
@@ -1843,8 +1860,13 @@ mod tests {
     }
 
     fn pairing_reply(rx: &mut mpsc::Receiver<OutgoingFrame>) -> Message {
-        let frame = rx.try_recv().expect("the peer must receive one pairing verdict");
-        assert!(rx.try_recv().is_err(), "a pairing attempt must produce exactly one verdict");
+        let frame = rx
+            .try_recv()
+            .expect("the peer must receive one pairing verdict");
+        assert!(
+            rx.try_recv().is_err(),
+            "a pairing attempt must produce exactly one verdict"
+        );
         frame.message
     }
 
@@ -1860,9 +1882,15 @@ mod tests {
             let st = state.lock().unwrap();
             let mut session = crate::pairing::PairSession::new("pc-a");
             let _ = session.bind_peer("pc-b", &bound_fingerprint);
-            assert!(session.approve(), "the negative case must isolate the peer mismatch");
+            assert!(
+                session.approve(),
+                "the negative case must isolate the peer mismatch"
+            );
             let code = session.code().to_string();
-            st.pairing_sessions.lock().unwrap().insert(code.clone(), session);
+            st.pairing_sessions
+                .lock()
+                .unwrap()
+                .insert(code.clone(), session);
             code
         };
         let (tx, mut rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
@@ -1887,8 +1915,14 @@ mod tests {
 
         assert_eq!(pairing_reply(&mut rx), Message::PairReject);
         let st = state.lock().unwrap();
-        assert!(!st.trust.is_trusted("pc-b"), "a rejected code must not grant trust");
-        assert!(!st.trust.is_trusted("pc-c"), "a rejected code must not grant trust");
+        assert!(
+            !st.trust.is_trusted("pc-b"),
+            "a rejected code must not grant trust"
+        );
+        assert!(
+            !st.trust.is_trusted("pc-c"),
+            "a rejected code must not grant trust"
+        );
     }
 
     #[test]
@@ -1904,7 +1938,10 @@ mod tests {
             let _ = session.bind_peer("pc-b", &bound_fingerprint);
             assert!(session.approve());
             let code = session.code().to_string();
-            st.pairing_sessions.lock().unwrap().insert(code.clone(), session);
+            st.pairing_sessions
+                .lock()
+                .unwrap()
+                .insert(code.clone(), session);
             code
         };
         let (tx, mut rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
@@ -1955,7 +1992,11 @@ mod tests {
             last + Duration::from_millis(3_001),
             timeout
         ));
-        assert!(!liveness_expires(last + Duration::from_secs(1), last, timeout));
+        assert!(!liveness_expires(
+            last + Duration::from_secs(1),
+            last,
+            timeout
+        ));
     }
 
     #[test]
@@ -1971,13 +2012,18 @@ mod tests {
         let now = Instant::now();
 
         runtime.input_source = Some("pc-b".into());
-        runtime.last_peer_frames.insert("pc-b".into(), now - Duration::from_secs(4));
+        runtime
+            .last_peer_frames
+            .insert("pc-b".into(), now - Duration::from_secs(4));
         runtime.watchdog_notified_for = None;
         runtime.input_gate.store(false, Ordering::SeqCst);
 
         assert!(runtime.check_liveness(now));
         assert!(!runtime.check_liveness(now));
-        assert!(!runtime.input_gate.load(Ordering::SeqCst), "watchdog must not reopen injection");
+        assert!(
+            !runtime.input_gate.load(Ordering::SeqCst),
+            "watchdog must not reopen injection"
+        );
 
         runtime.last_peer_frames.insert("pc-b".into(), now);
         assert!(!runtime.check_liveness(now));
@@ -1997,7 +2043,9 @@ mod tests {
         let now = Instant::now();
 
         runtime.input_source = Some("pc-a".into());
-        runtime.last_peer_frames.insert("pc-a".into(), now - Duration::from_secs(4));
+        runtime
+            .last_peer_frames
+            .insert("pc-a".into(), now - Duration::from_secs(4));
         runtime.last_peer_frames.insert("pc-b".into(), now);
 
         assert!(
@@ -2019,7 +2067,9 @@ mod tests {
         let now = Instant::now();
 
         runtime.input_source = Some("pc-b".into());
-        runtime.last_peer_frames.insert("pc-b".into(), now - Duration::from_secs(4));
+        runtime
+            .last_peer_frames
+            .insert("pc-b".into(), now - Duration::from_secs(4));
 
         assert!(
             !runtime.check_liveness(now),
@@ -2148,14 +2198,22 @@ mod tests {
 
         runtime.send_heartbeat();
 
-        assert!(inactive_rx.try_recv().is_err(), "heartbeat must not be broadcast");
-        let frame = active_rx.try_recv().expect("active peer should receive a heartbeat");
+        assert!(
+            inactive_rx.try_recv().is_err(),
+            "heartbeat must not be broadcast"
+        );
+        let frame = active_rx
+            .try_recv()
+            .expect("active peer should receive a heartbeat");
         assert!(matches!(
             frame.message,
             Message::Status { connected: true, ref devices }
                 if devices == &vec!["pc-a".to_string()]
         ));
-        assert!(active_rx.try_recv().is_err(), "one tick must produce exactly one heartbeat");
+        assert!(
+            active_rx.try_recv().is_err(),
+            "one tick must produce exactly one heartbeat"
+        );
     }
 
     #[test]
@@ -2215,7 +2273,12 @@ mod tests {
         let mut chunk_bytes = 0usize;
         let mut complete_count = 0usize;
 
-        drain_outbound(&mut rx, &mut chunk_count, &mut chunk_bytes, &mut complete_count);
+        drain_outbound(
+            &mut rx,
+            &mut chunk_count,
+            &mut chunk_bytes,
+            &mut complete_count,
+        );
         assert_eq!(chunk_count, 1, "accept must queue only the first chunk");
         let first_pump = runtime.commands.try_recv();
         assert!(
@@ -2227,11 +2290,21 @@ mod tests {
         // further chunk while heartbeats and commands keep running between turns.
         if let Ok(command) = first_pump {
             runtime.handle_command(command);
-            drain_outbound(&mut rx, &mut chunk_count, &mut chunk_bytes, &mut complete_count);
+            drain_outbound(
+                &mut rx,
+                &mut chunk_count,
+                &mut chunk_bytes,
+                &mut complete_count,
+            );
         }
         while let Ok(command) = runtime.commands.try_recv() {
             runtime.handle_command(command);
-            drain_outbound(&mut rx, &mut chunk_count, &mut chunk_bytes, &mut complete_count);
+            drain_outbound(
+                &mut rx,
+                &mut chunk_count,
+                &mut chunk_bytes,
+                &mut complete_count,
+            );
         }
         assert_eq!(chunk_count, 3, "all file chunks must be sent by the pump");
         assert_eq!(chunk_bytes, size, "all file bytes must be sent by the pump");
@@ -2283,12 +2356,11 @@ mod tests {
         let (client, _server) = tokio::io::duplex(64);
         let stream = crate::transport::PeerStream::from_test_duplex(client);
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime
-            .handle_command(RuntimeCommand::AttachOutbound {
-                stream,
-                peer_device_id: "pc-c".into(),
-                ack: ack_tx,
-            });
+        runtime.handle_command(RuntimeCommand::AttachOutbound {
+            stream,
+            peer_device_id: "pc-c".into(),
+            ack: ack_tx,
+        });
         ack_rx.await.unwrap();
 
         // Keep the replacement connection's real generation and peer id, but
@@ -2473,11 +2545,12 @@ mod tests {
     fn disconnect_terminalizes_only_that_peers_transfers() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = crate::AppState::new(dir.path().to_path_buf()).unwrap();
-        app.transfers.set_settings(crate::file_transfer::FileTransferSettings {
-            auto_accept: false,
-            save_dir: dir.path().to_string_lossy().to_string(),
-            max_transfer_bytes: 1024 * 1024,
-        });
+        app.transfers
+            .set_settings(crate::file_transfer::FileTransferSettings {
+                auto_accept: false,
+                save_dir: dir.path().to_string_lossy().to_string(),
+                max_transfer_bytes: 1024 * 1024,
+            });
         app.trust.grant("pc-b", caps());
         app.trust.grant("pc-c", caps());
         app.transfers.handle_offer(
@@ -2506,7 +2579,10 @@ mod tests {
         app.transfers.accept("from-c").unwrap();
         let state = Arc::new(Mutex::new(app));
         let (mut runtime, _connected, _active) = test_runtime(state);
-        for (key, peer) in [(PeerKey::Accepted(0), "pc-b"), (PeerKey::Accepted(1), "pc-c")] {
+        for (key, peer) in [
+            (PeerKey::Accepted(0), "pc-b"),
+            (PeerKey::Accepted(1), "pc-c"),
+        ] {
             let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
             runtime.connections.insert(
                 key,
@@ -2671,12 +2747,11 @@ mod tests {
         let (client, _server) = tokio::io::duplex(64);
         let stream = crate::transport::PeerStream::from_test_duplex(client);
         let (ack_tx, ack_rx) = oneshot::channel();
-        runtime
-            .handle_command(RuntimeCommand::AttachInbound {
-                stream,
-                peer_device_id: "pc-b".into(),
-                ack: ack_tx,
-            });
+        runtime.handle_command(RuntimeCommand::AttachInbound {
+            stream,
+            peer_device_id: "pc-b".into(),
+            ack: ack_tx,
+        });
 
         assert!(ack_rx.await.unwrap().is_err());
         assert!(runtime.connections.is_empty());
@@ -2769,18 +2844,9 @@ mod tests {
         assert!(!message_allowed_by_capabilities(Some(&none), &input));
         assert!(!message_allowed_by_capabilities(Some(&none), &clipboard));
         assert!(!message_allowed_by_capabilities(Some(&none), &offer));
-        assert!(message_allowed_by_capabilities(
-            Some(&caps()),
-            &input
-        ));
-        assert!(message_allowed_by_capabilities(
-            Some(&caps()),
-            &clipboard
-        ));
-        assert!(message_allowed_by_capabilities(
-            Some(&caps()),
-            &offer
-        ));
+        assert!(message_allowed_by_capabilities(Some(&caps()), &input));
+        assert!(message_allowed_by_capabilities(Some(&caps()), &clipboard));
+        assert!(message_allowed_by_capabilities(Some(&caps()), &offer));
         assert!(message_allowed_by_capabilities(
             None,
             &Message::Hello {
@@ -2806,14 +2872,8 @@ mod tests {
             transfer_id: "t1".into(),
             reason: None,
         };
-        assert!(!message_allowed_by_capabilities(
-            Some(&no_files),
-            &accept
-        ));
-        assert!(!message_allowed_by_capabilities(
-            Some(&no_files),
-            &cancel
-        ));
+        assert!(!message_allowed_by_capabilities(Some(&no_files), &accept));
+        assert!(!message_allowed_by_capabilities(Some(&no_files), &cancel));
         assert!(!message_allowed_by_capabilities(None, &accept));
         assert!(!message_allowed_by_capabilities(None, &cancel));
 
@@ -2961,7 +3021,10 @@ mod tests {
         }
         let st = state.lock().unwrap();
         assert!(
-            st.transfers.history().iter().all(|t| t.transfer_id != "after-close"),
+            st.transfers
+                .history()
+                .iter()
+                .all(|t| t.transfer_id != "after-close"),
             "an inbound frame queued before disconnect must not be processed after disconnect"
         );
     }
@@ -2988,7 +3051,10 @@ mod tests {
             }),
         );
         let inner = result.await.expect("an acked send must not hang forever");
-        assert!(inner.is_err(), "an unanswered ack must surface an error, not hang");
+        assert!(
+            inner.is_err(),
+            "an unanswered ack must surface an error, not hang"
+        );
     }
 
     #[tokio::test]
@@ -3032,12 +3098,24 @@ mod tests {
                 "pc-b",
             );
         }
-        runtime.command_sender.send(RuntimeCommand::Shutdown).unwrap();
+        runtime
+            .command_sender
+            .send(RuntimeCommand::Shutdown)
+            .unwrap();
         runtime.run().await;
 
-        assert!(!peer_connected.load(Ordering::SeqCst), "connected_now must not stay stale");
-        assert!(active_peer_id.lock().unwrap().is_none(), "active_peer_id must be cleared");
-        assert!(runtime.connections.is_empty(), "all connections must be dropped");
+        assert!(
+            !peer_connected.load(Ordering::SeqCst),
+            "connected_now must not stay stale"
+        );
+        assert!(
+            active_peer_id.lock().unwrap().is_none(),
+            "active_peer_id must be cleared"
+        );
+        assert!(
+            runtime.connections.is_empty(),
+            "all connections must be dropped"
+        );
 
         tokio::time::sleep(Duration::from_millis(100));
         assert!(

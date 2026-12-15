@@ -257,16 +257,21 @@ pub mod os {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Foundation::{HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-        RegisterClipboardFormatW, SetClipboardData,
+        CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
+        OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+    };
 
     const CF_UNICODETEXT: u32 = 13;
     const CF_DIB: u32 = 8;
 
     fn wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     /// Read one CF_UNICODETEXT buffer. The scan is bounded by `GlobalSize` and
@@ -284,13 +289,12 @@ pub mod os {
                 return None;
             }
             let bytes = std::slice::from_raw_parts(ptr, size);
-            let Some(units) =
-                super::utf16_prefix_len(bytes, super::MAX_CLIPBOARD_BYTES / 2)
-            else {
+            let Some(units) = super::utf16_prefix_len(bytes, super::MAX_CLIPBOARD_BYTES / 2) else {
                 let _ = GlobalUnlock(hglobal);
                 return None;
             };
-            let text = String::from_utf16_lossy(std::slice::from_raw_parts(ptr as *const u16, units));
+            let text =
+                String::from_utf16_lossy(std::slice::from_raw_parts(ptr as *const u16, units));
             let _ = GlobalUnlock(hglobal);
             Some(ClipboardSnapshot {
                 kind: ClipboardKind::Text,
@@ -324,7 +328,8 @@ pub mod os {
                         if !ptr.is_null() && size > 0 && size < 1024 * 1024 {
                             let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
                             let _ = GlobalUnlock(hglobal);
-                            let data_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                            let data_base64 =
+                                base64::engine::general_purpose::STANDARD.encode(bytes);
                             return Some(ClipboardSnapshot {
                                 kind: ClipboardKind::Image,
                                 text: None,
@@ -373,18 +378,26 @@ pub mod os {
                         SetClipboardData(CF_UNICODETEXT, Some(handle)).is_ok()
                     }
                     ClipboardKind::Image => {
-                        let Some(data_b64) = &snapshot.data_base64 else { return false; };
-                        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data_b64) else {
+                        let Some(data_b64) = &snapshot.data_base64 else {
                             return false;
                         };
-                        let png_fmt = RegisterClipboardFormatW(windows::core::PCWSTR(wide("PNG").as_ptr()));
-                        if png_fmt == 0 { return false; }
+                        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data_b64)
+                        else {
+                            return false;
+                        };
+                        let png_fmt =
+                            RegisterClipboardFormatW(windows::core::PCWSTR(wide("PNG").as_ptr()));
+                        if png_fmt == 0 {
+                            return false;
+                        }
                         let hmem = match GlobalAlloc(GMEM_MOVEABLE, bytes.len()) {
                             Ok(h) => h,
                             Err(_) => return false,
                         };
                         let ptr = GlobalLock(hmem) as *mut u8;
-                        if ptr.is_null() { return false; }
+                        if ptr.is_null() {
+                            return false;
+                        }
                         std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
                         let _ = GlobalUnlock(hmem);
                         let handle = HANDLE(hmem.0);
@@ -427,7 +440,9 @@ mod tests {
     #[test]
     fn build_update_emits_message_and_dedups() {
         let mgr = ClipboardManager::new("pc-a", ClipboardSettings::default());
-        let msg = mgr.build_update(text_snapshot("hello")).expect("first update");
+        let msg = mgr
+            .build_update(text_snapshot("hello"))
+            .expect("first update");
         match msg {
             Message::ClipboardUpdate(payload) => {
                 assert_eq!(payload.device_id, "pc-a");
@@ -435,7 +450,10 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
-        assert!(mgr.build_update(text_snapshot("hello")).is_none(), "duplicate should be suppressed");
+        assert!(
+            mgr.build_update(text_snapshot("hello")).is_none(),
+            "duplicate should be suppressed"
+        );
     }
 
     #[test]
@@ -451,14 +469,17 @@ mod tests {
             timestamp_ms: now_ms() + 10_000,
             seq: 1,
         };
-        let accepted = mgr.accept_remote(&remote, "pc-b").expect("newer remote should win");
+        let accepted = mgr
+            .accept_remote(&remote, "pc-b")
+            .expect("newer remote should win");
         assert_eq!(accepted.text.as_deref(), Some("new"));
     }
 
     #[test]
     fn ignores_older_remote() {
         let mgr = ClipboardManager::new("pc-a", ClipboardSettings::default());
-        mgr.last_timestamp_ms.store(now_ms() + 10_000, Ordering::SeqCst);
+        mgr.last_timestamp_ms
+            .store(now_ms() + 10_000, Ordering::SeqCst);
         let remote = ClipboardPayload {
             device_id: "pc-b".into(),
             kind: ClipboardKind::Text,
@@ -473,7 +494,13 @@ mod tests {
 
     #[test]
     fn disabled_settings_block_updates() {
-        let mgr = ClipboardManager::new("pc-a", ClipboardSettings { enabled: false, mode: ClipboardMode::Global });
+        let mgr = ClipboardManager::new(
+            "pc-a",
+            ClipboardSettings {
+                enabled: false,
+                mode: ClipboardMode::Global,
+            },
+        );
         assert!(mgr.build_update(text_snapshot("x")).is_none());
     }
 

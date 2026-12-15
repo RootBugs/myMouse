@@ -189,7 +189,10 @@ mod tests {
             !session.bind_peer("pc-b", &"b".repeat(64)),
             "a session must not be redirected to another certificate"
         );
-        assert!(session.bind_peer("pc-b", &fp), "rebinding to the same peer is idempotent");
+        assert!(
+            session.bind_peer("pc-b", &fp),
+            "rebinding to the same peer is idempotent"
+        );
     }
 
     #[test]
@@ -207,15 +210,27 @@ mod tests {
             "an approved session still accepts its code once for acknowledgement"
         );
         assert!(session.consume());
-        assert!(!session.matches(&code), "a consumed session must not match again");
-        assert!(!session.consume(), "a pairing session cannot be acknowledged twice");
-        assert!(!session.approve(), "a consumed session cannot be approved again");
+        assert!(
+            !session.matches(&code),
+            "a consumed session must not match again"
+        );
+        assert!(
+            !session.consume(),
+            "a pairing session cannot be acknowledged twice"
+        );
+        assert!(
+            !session.approve(),
+            "a consumed session cannot be approved again"
+        );
     }
 
     #[test]
     fn approval_requires_a_bound_peer() {
         let mut session = PairSession::new("pc-a");
-        assert!(!session.approve(), "an unbound session must not be approvable");
+        assert!(
+            !session.approve(),
+            "an unbound session must not be approvable"
+        );
         assert!(session.bind_peer("pc-b", &fingerprint()));
         assert!(session.approve());
     }
@@ -249,11 +264,20 @@ mod tests {
         let mut first_byte = code.clone();
         first_byte.replace_range(0..1, if code.starts_with('0') { "1" } else { "0" });
         let mut last_byte = code.clone();
-        last_byte.replace_range(code.len() - 1..code.len(), if code.ends_with('0') { "1" } else { "0" });
+        last_byte.replace_range(
+            code.len() - 1..code.len(),
+            if code.ends_with('0') { "1" } else { "0" },
+        );
 
-        assert!(!session.matches(&first_byte), "differing first byte rejected");
+        assert!(
+            !session.matches(&first_byte),
+            "differing first byte rejected"
+        );
         assert!(!session.matches(&last_byte), "differing last byte rejected");
-        assert!(!session.matches(&format!("{code}0")), "trailing byte rejected");
+        assert!(
+            !session.matches(&format!("{code}0")),
+            "trailing byte rejected"
+        );
         assert!(!session.matches(&code[1..]), "short length rejected");
         assert!(!session.matches(""), "empty code rejected");
         assert!(session.matches(&code), "exact code accepted");
@@ -268,7 +292,10 @@ mod tests {
         let fp = fingerprint();
         assert!(session.bind_peer("pc-b", &fp));
 
-        assert!(session.is_bound_to("pc-b", &fp), "exact bound identity accepted");
+        assert!(
+            session.is_bound_to("pc-b", &fp),
+            "exact bound identity accepted"
+        );
         assert!(
             session.is_bound_to("pc-b", &fp.to_ascii_uppercase()),
             "hex fingerprint input is case-normalized, constant-time"
@@ -279,8 +306,14 @@ mod tests {
         first.replace_range(0..1, "b");
         let mut last = fp.clone();
         last.replace_range(fp.len() - 1..fp.len(), "b");
-        assert!(!session.is_bound_to("pc-b", &first), "differing first byte rejected");
-        assert!(!session.is_bound_to("pc-b", &last), "differing last byte rejected");
+        assert!(
+            !session.is_bound_to("pc-b", &first),
+            "differing first byte rejected"
+        );
+        assert!(
+            !session.is_bound_to("pc-b", &last),
+            "differing last byte rejected"
+        );
 
         // Fingerprint length mismatch rejected.
         assert!(!session.is_bound_to("pc-b", &"a".repeat(63)));
@@ -288,7 +321,10 @@ mod tests {
 
         // Peer id must match exactly, constant-time, no partial match.
         assert!(!session.is_bound_to("pc-c", &fp));
-        assert!(!session.is_bound_to("PC-B", &fp), "peer id match is case-sensitive");
+        assert!(
+            !session.is_bound_to("PC-B", &fp),
+            "peer id match is case-sensitive"
+        );
         assert!(!session.is_bound_to("pc-", &fp));
         assert!(!session.is_bound_to("pc-bb", &fp));
         assert!(!session.is_bound_to("pc-b", "not-a-fingerprint"));

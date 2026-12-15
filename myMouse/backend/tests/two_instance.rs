@@ -42,9 +42,7 @@ impl TestInstance {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::inherit());
         if let Some(peer_port) = peer_port {
-            command
-                .arg("--peer")
-                .arg(format!("127.0.0.1:{peer_port}"));
+            command.arg("--peer").arg(format!("127.0.0.1:{peer_port}"));
         }
         let mut child = command.spawn().expect("spawn backend test instance");
         let stdin = child.stdin.take().expect("child stdin");

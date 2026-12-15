@@ -11,10 +11,10 @@ use crate::input::{CapturedEvent, InputBridge};
 use crate::layout::{Edge, Layout, Node, Side};
 use crate::network::{start as start_network, PeerRuntimeHandle};
 use crate::transport::{Client, Server};
+use crate::trust::{is_valid_id, Capabilities};
 use crate::{
     apply_clipboard_settings, apply_file_transfer_settings, clipboard_message_from_params, AppState,
 };
-use crate::trust::{is_valid_id, Capabilities};
 use mymouse_protocol::{Message, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 use std::error::Error;
@@ -60,8 +60,11 @@ pub fn parse_args(args: &[String]) -> Option<TestConfig> {
     let port = value_after(args, "--port")?
         .parse::<u16>()
         .expect("--port must be a u16");
-    let peer = value_after(args, "--peer")
-        .map(|address| address.parse::<SocketAddr>().expect("--peer must be host:port"));
+    let peer = value_after(args, "--peer").map(|address| {
+        address
+            .parse::<SocketAddr>()
+            .expect("--peer must be host:port")
+    });
     let auto_cross = value_after(args, "--cross-to").map(|target| {
         let x = value_after(args, "--x")
             .map(|value| value.parse::<u32>().expect("--x must be u32"))
@@ -169,7 +172,10 @@ async fn send_crossing(
     }))
 }
 
-async fn send_messages(network: &PeerRuntimeHandle, messages: Vec<Message>) -> Result<usize, String> {
+async fn send_messages(
+    network: &PeerRuntimeHandle,
+    messages: Vec<Message>,
+) -> Result<usize, String> {
     let count = messages.len();
     for message in messages {
         network.send(message).await?;
@@ -245,7 +251,11 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
                         let mut st = accept_state.lock().unwrap();
                         st.trust.grant(&peer_id, Capabilities::all());
                     }
-                    if accept_network.attach_inbound(stream, peer_id).await.is_err() {
+                    if accept_network
+                        .attach_inbound(stream, peer_id)
+                        .await
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -260,10 +270,7 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
         for _ in 0..100 {
             match Client::connect(address, &[TEST_FINGERPRINT.to_string()]).await {
                 Ok(stream) => {
-                    match network
-                        .attach_outbound(stream, peer_id.clone())
-                        .await
-                    {
+                    match network.attach_outbound(stream, peer_id.clone()).await {
                         Ok(()) => {
                             // Mirror the production connect handshake so the
                             // listener can bind this connection to our real
@@ -335,10 +342,7 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
             continue 'rpc;
         };
         let method = request.get("method").and_then(Value::as_str).unwrap_or("");
-        let params = request
-            .get("params")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
+        let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
         match method {
             "status" => {
                 let connected = network.connected().await;
@@ -357,14 +361,8 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
                     .and_then(Value::as_str)
                     .unwrap_or(&peer_id)
                     .to_string();
-                let x = params
-                    .get("x")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(100) as u32;
-                let y = params
-                    .get("y")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(200) as u32;
+                let x = params.get("x").and_then(Value::as_u64).unwrap_or(100) as u32;
+                let y = params.get("y").and_then(Value::as_u64).unwrap_or(200) as u32;
 
                 match send_crossing(&layout, &device_id, &network, &target, x, y).await {
                     Ok(result) => rpc_response(id, result),
@@ -374,10 +372,7 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
             "setClipboardSettings" => {
                 let mut st = state.lock().unwrap();
                 apply_clipboard_settings(&mut st, &params);
-                rpc_response(
-                    id,
-                    json!({ "ok": true, "settings": st.settings.clipboard }),
-                );
+                rpc_response(id, json!({ "ok": true, "settings": st.settings.clipboard }));
             }
             "setFileTransferSettings" => {
                 let mut st = state.lock().unwrap();
@@ -389,7 +384,10 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
             }
             "listTransfers" => {
                 let st = state.lock().unwrap();
-                rpc_response(id, json!({ "ok": true, "transfers": st.transfers.history() }));
+                rpc_response(
+                    id,
+                    json!({ "ok": true, "transfers": st.transfers.history() }),
+                );
             }
             "acceptTransfer" => {
                 let transfer_id = params

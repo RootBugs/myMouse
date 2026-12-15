@@ -66,8 +66,8 @@ async fn wait_ready(lines: &mut Lines<BufReader<ChildStdout>>) -> Value {
             .expect("test-mode backend became ready")
             .expect("stdout read error")
             .expect("test-mode backend closed stdout before ready");
-        let value: Value =
-            serde_json::from_str(&line).unwrap_or_else(|error| panic!("invalid JSON `{line}`: {error}"));
+        let value: Value = serde_json::from_str(&line)
+            .unwrap_or_else(|error| panic!("invalid JSON `{line}`: {error}"));
         if value.get("notification").and_then(Value::as_str) == Some("ready") {
             return value;
         }
@@ -85,13 +85,16 @@ fn production_sentinel(appdata: &Path) -> PathBuf {
 fn assert_production_untouched(sentinel: &Path) {
     let contents = std::fs::read_to_string(sentinel).expect("production sentinel still readable");
     assert_eq!(
-        contents,
-        r#"{"sentinel":"production"}"#,
+        contents, r#"{"sentinel":"production"}"#,
         "test mode must never overwrite the production config directory"
     );
     for name in ["device.json", "settings.json", "layout.json"] {
         assert!(
-            !sentinel.parent().expect("sentinel parent").join(name).exists(),
+            !sentinel
+                .parent()
+                .expect("sentinel parent")
+                .join(name)
+                .exists(),
             "test mode must not create production file {name}"
         );
     }

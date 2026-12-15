@@ -212,9 +212,10 @@ impl Layout {
         x: u32,
         y: u32,
     ) -> Option<Crossing> {
-        let source = self.nodes.iter().find(|node| {
-            node.device_id == from && node.monitor_index == monitor_index
-        })?;
+        let source = self
+            .nodes
+            .iter()
+            .find(|node| node.device_id == from && node.monitor_index == monitor_index)?;
         self.cross_from_node(source, x, y)
     }
 
@@ -222,9 +223,10 @@ impl Layout {
         if x > source.width || y > source.height {
             return None;
         }
-        let edge = self.edges.iter().find(|edge| {
-            edge.from == source.device_id && self.side_at(source, edge.side, x, y)
-        })?;
+        let edge = self
+            .edges
+            .iter()
+            .find(|edge| edge.from == source.device_id && self.side_at(source, edge.side, x, y))?;
         let target = self.nodes.iter().find(|node| node.device_id == edge.to)?;
 
         let (target_x, target_y) = match edge.side {

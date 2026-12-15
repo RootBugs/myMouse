@@ -56,9 +56,7 @@ pub struct FileTransferSettings {
 
 impl Default for FileTransferSettings {
     fn default() -> Self {
-        let save_dir = default_save_dir()
-            .to_string_lossy()
-            .to_string();
+        let save_dir = default_save_dir().to_string_lossy().to_string();
         Self {
             auto_accept: false,
             save_dir,
@@ -207,7 +205,11 @@ impl FileTransferManager {
     }
 
     fn push_history(&mut self, record: TransferRecord) {
-        if let Some(existing) = self.history.iter_mut().find(|r| r.transfer_id == record.transfer_id) {
+        if let Some(existing) = self
+            .history
+            .iter_mut()
+            .find(|r| r.transfer_id == record.transfer_id)
+        {
             *existing = record;
         } else {
             self.history.push(record);
@@ -218,10 +220,17 @@ impl FileTransferManager {
         }
     }
 
-    pub fn create_offer(&mut self, path: &Path, peer_device_id: &str) -> std::io::Result<(FileOffer, Vec<Message>)> {
+    pub fn create_offer(
+        &mut self,
+        path: &Path,
+        peer_device_id: &str,
+    ) -> std::io::Result<(FileOffer, Vec<Message>)> {
         let metadata = fs::metadata(path)?;
         if !metadata.is_file() {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "not a file",
+            ));
         }
         let size = metadata.len();
         if size > self.settings.max_transfer_bytes {
@@ -356,7 +365,11 @@ impl FileTransferManager {
             name: safe_name,
             size: offer.size,
             sha256: offer.sha256,
-            state: if self.settings.auto_accept { TransferState::Accepted } else { TransferState::Offered },
+            state: if self.settings.auto_accept {
+                TransferState::Accepted
+            } else {
+                TransferState::Offered
+            },
             bytes_transferred: 0,
             path: Some(final_path.to_string_lossy().to_string()),
             message: None,
@@ -462,7 +475,11 @@ impl FileTransferManager {
         self.next_chunks(transfer_id, DEFAULT_CHUNK_BYTES)
     }
 
-    pub fn next_chunks(&mut self, transfer_id: &str, chunk_size: usize) -> std::io::Result<Vec<Message>> {
+    pub fn next_chunks(
+        &mut self,
+        transfer_id: &str,
+        chunk_size: usize,
+    ) -> std::io::Result<Vec<Message>> {
         let (record, chunk, last) = {
             let outgoing = self.outgoing.get_mut(transfer_id).ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "unknown transfer")
@@ -518,9 +535,10 @@ impl FileTransferManager {
     }
 
     pub fn handle_chunk(&mut self, chunk: FileChunk) -> std::io::Result<Option<TransferRecord>> {
-        let incoming = self.incoming.get_mut(&chunk.transfer_id).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::NotFound, "unknown transfer")
-        })?;
+        let incoming = self
+            .incoming
+            .get_mut(&chunk.transfer_id)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "unknown transfer"))?;
         if !matches!(
             incoming.record.state,
             TransferState::Accepted | TransferState::InProgress
@@ -530,9 +548,12 @@ impl FileTransferManager {
                 "transfer is not approved",
             ));
         }
-        let end = chunk.offset.checked_add(chunk.data.len() as u64).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "chunk offset overflow")
-        })?;
+        let end = chunk
+            .offset
+            .checked_add(chunk.data.len() as u64)
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "chunk offset overflow")
+            })?;
         if end > incoming.record.size {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -562,9 +583,7 @@ impl FileTransferManager {
                 "chunk is out of sequence",
             ));
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .open(&part_path)?;
+        let mut file = OpenOptions::new().write(true).open(&part_path)?;
         file.seek(SeekFrom::Start(chunk.offset))?;
         file.write_all(&chunk.data)?;
         incoming.record.bytes_transferred = end;
@@ -629,9 +648,10 @@ impl FileTransferManager {
         if actual != expected_sha256 {
             return Ok(self.finish_incoming_failed(transfer_id, "sha256 mismatch"));
         }
-        let final_path = PathBuf::from(stored_path.unwrap_or_else(|| {
-            default_save_dir().join(&name).to_string_lossy().to_string()
-        }));
+        let final_path = PathBuf::from(
+            stored_path
+                .unwrap_or_else(|| default_save_dir().join(&name).to_string_lossy().to_string()),
+        );
         if let Some(parent) = final_path.parent() {
             if let Err(error) = fs::create_dir_all(parent) {
                 return Err(self.fail_incoming_error(transfer_id, error));
@@ -640,8 +660,16 @@ impl FileTransferManager {
         // Avoid overwriting by adding suffix.
         let mut dest = final_path.clone();
         if dest.exists() {
-            let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("file").to_string();
-            let ext = dest.extension().and_then(|s| s.to_str()).map(|s| format!(".{s}")).unwrap_or_default();
+            let stem = dest
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let ext = dest
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| format!(".{s}"))
+                .unwrap_or_default();
             let mut found = false;
             for i in 1..1000 {
                 let candidate = dest.with_file_name(format!("{stem} ({i}){ext}"));
@@ -697,7 +725,11 @@ impl FileTransferManager {
     }
 
     /// Apply a rejection received from the peer.
-    pub fn handle_reject(&mut self, transfer_id: &str, reason: Option<String>) -> Option<TransferRecord> {
+    pub fn handle_reject(
+        &mut self,
+        transfer_id: &str,
+        reason: Option<String>,
+    ) -> Option<TransferRecord> {
         if let Some(mut outgoing) = self.outgoing.remove(transfer_id) {
             outgoing.record.state = TransferState::Rejected;
             outgoing.record.message = reason;
@@ -716,7 +748,11 @@ impl FileTransferManager {
         None
     }
 
-    pub fn handle_cancel(&mut self, transfer_id: &str, reason: Option<String>) -> Option<TransferRecord> {
+    pub fn handle_cancel(
+        &mut self,
+        transfer_id: &str,
+        reason: Option<String>,
+    ) -> Option<TransferRecord> {
         if let Some(mut incoming) = self.incoming.remove(transfer_id) {
             let _ = fs::remove_file(&incoming.part_path);
             incoming.record.state = TransferState::Cancelled;
@@ -828,7 +864,8 @@ impl FileTransferManager {
     }
 
     pub fn cleanup_disconnected_peer(&mut self) {
-        let interrupted: Vec<IncomingTransfer> = self.incoming.drain().map(|(_, entry)| entry).collect();
+        let interrupted: Vec<IncomingTransfer> =
+            self.incoming.drain().map(|(_, entry)| entry).collect();
         for mut incoming in interrupted {
             let _ = fs::remove_file(&incoming.part_path);
             incoming.record.state = TransferState::Cancelled;
@@ -849,7 +886,11 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut mgr = FileTransferManager::new(
             "pc-a",
-            FileTransferSettings { auto_accept: true, save_dir: dir.path().to_string_lossy().to_string(), max_transfer_bytes: 4 },
+            FileTransferSettings {
+                auto_accept: true,
+                save_dir: dir.path().to_string_lossy().to_string(),
+                max_transfer_bytes: 4,
+            },
         );
         let offer = FileOffer {
             transfer_id: "t1".into(),
@@ -887,7 +928,10 @@ mod tests {
         let messages = mgr.accept("manual-1").unwrap();
         assert!(matches!(messages[0], Message::FileTransferAccept { .. }));
 
-        let record = mgr.history().first().expect("history should contain the transfer");
+        let record = mgr
+            .history()
+            .first()
+            .expect("history should contain the transfer");
         assert_eq!(record.state, TransferState::Accepted);
         assert!(dir.path().join("note.txt.manual-1.part").exists());
     }
@@ -913,7 +957,9 @@ mod tests {
         // chunk that leaves the offset unchanged forever.
         fs::write(&src, vec![7u8; 8]).unwrap();
         let first = sender.handle_accept(&offer.transfer_id).unwrap();
-        assert!(!first.iter().any(|m| matches!(m, Message::FileTransferComplete { .. })));
+        assert!(!first
+            .iter()
+            .any(|m| matches!(m, Message::FileTransferComplete { .. })));
 
         let second = sender.next_chunks(&offer.transfer_id, 64);
         assert!(
@@ -929,8 +975,22 @@ mod tests {
         let src = src_dir.path().join("hello.txt");
         fs::write(&src, b"hello world").unwrap();
 
-        let mut sender = FileTransferManager::new("pc-a", FileTransferSettings { auto_accept: true, save_dir: dir.path().to_string_lossy().to_string(), max_transfer_bytes: 1024 * 1024 });
-        let mut receiver = FileTransferManager::new("pc-b", FileTransferSettings { auto_accept: true, save_dir: dir.path().to_string_lossy().to_string(), max_transfer_bytes: 1024 * 1024 });
+        let mut sender = FileTransferManager::new(
+            "pc-a",
+            FileTransferSettings {
+                auto_accept: true,
+                save_dir: dir.path().to_string_lossy().to_string(),
+                max_transfer_bytes: 1024 * 1024,
+            },
+        );
+        let mut receiver = FileTransferManager::new(
+            "pc-b",
+            FileTransferSettings {
+                auto_accept: true,
+                save_dir: dir.path().to_string_lossy().to_string(),
+                max_transfer_bytes: 1024 * 1024,
+            },
+        );
 
         let (offer, msgs) = sender.create_offer(&src, "pc-b").unwrap();
         assert!(matches!(msgs[0], Message::FileTransferOffer(_)));
@@ -966,10 +1026,14 @@ mod tests {
                         _ => {}
                     }
                 }
-                if all_done { break; }
+                if all_done {
+                    break;
+                }
                 next.extend(sender.next_chunks(&transfer_id, 4).unwrap());
                 chunks = next;
-                if chunks.is_empty() { break; }
+                if chunks.is_empty() {
+                    break;
+                }
             }
         }
         assert!(all_done, "transfer should complete");
@@ -1000,9 +1064,15 @@ mod tests {
         );
         let hostile_id = format!("{}{}", outside.path().display(), "/../escape");
         let replies = mgr.handle_offer(offer_with_id(&hostile_id, 4, "x"), "pc-b");
-        assert!(matches!(replies.first(), Some(Message::FileTransferReject { .. })));
+        assert!(matches!(
+            replies.first(),
+            Some(Message::FileTransferReject { .. })
+        ));
         assert!(!outside.path().join("escape.part").exists());
-        assert!(mgr.history().iter().all(|r| r.state != TransferState::Accepted));
+        assert!(mgr
+            .history()
+            .iter()
+            .all(|r| r.state != TransferState::Accepted));
     }
 
     #[test]
@@ -1023,7 +1093,10 @@ mod tests {
             data: b"test".to_vec(),
             last: true,
         });
-        assert!(result.is_err(), "chunks must not be written before approval");
+        assert!(
+            result.is_err(),
+            "chunks must not be written before approval"
+        );
         assert!(!dir.path().join("note.txt.manual-2.part").exists());
     }
 
@@ -1103,11 +1176,11 @@ mod tests {
             },
         );
         for index in 0..MAX_INCOMING_TRANSFERS {
-            let replies = mgr.handle_offer(
-                offer_with_id(&format!("cap-{index}"), 4, "x"),
-                "pc-b",
+            let replies = mgr.handle_offer(offer_with_id(&format!("cap-{index}"), 4, "x"), "pc-b");
+            assert!(
+                replies.is_empty(),
+                "offer {index} should be accepted for review"
             );
-            assert!(replies.is_empty(), "offer {index} should be accepted for review");
         }
         let replies = mgr.handle_offer(offer_with_id("cap-overflow", 4, "x"), "pc-b");
         assert!(
@@ -1301,16 +1374,25 @@ mod tests {
 
     #[test]
     fn duplicate_chunk_replay_tolerates_short_reads() {
-        let mut identical = OneByteReader { bytes: vec![1, 2, 3, 4], pos: 0 };
+        let mut identical = OneByteReader {
+            bytes: vec![1, 2, 3, 4],
+            pos: 0,
+        };
         assert!(
             replayed_chunk_matches(&mut identical, &[1, 2, 3, 4]).unwrap(),
             "a legal short read of matching bytes must not be treated as a conflict"
         );
 
-        let mut conflicting = OneByteReader { bytes: vec![1, 2, 9, 4], pos: 0 };
+        let mut conflicting = OneByteReader {
+            bytes: vec![1, 2, 9, 4],
+            pos: 0,
+        };
         assert!(!replayed_chunk_matches(&mut conflicting, &[1, 2, 3, 4]).unwrap());
 
-        let mut truncated = OneByteReader { bytes: vec![1, 2], pos: 0 };
+        let mut truncated = OneByteReader {
+            bytes: vec![1, 2],
+            pos: 0,
+        };
         assert!(
             !replayed_chunk_matches(&mut truncated, &[1, 2, 3, 4]).unwrap(),
             "genuinely truncated stored bytes must still be a conflict"
@@ -1360,13 +1442,18 @@ mod tests {
             .iter()
             .find(|r| r.transfer_id == "io-1" && r.state == TransferState::Failed)
             .expect("a Failed record must be pushed on every error path");
-        assert!(failed.message.is_some(), "Failed record should carry the error");
+        assert!(
+            failed.message.is_some(),
+            "Failed record should carry the error"
+        );
         assert!(
             !dir.path().join("note.txt").exists(),
             "no final output may appear on a failed completion"
         );
         // Cleanup must leave mark_failed able to operate safely on the record.
-        let recovered = mgr.mark_failed("io-1", "late").expect("history fallback must find the record");
+        let recovered = mgr
+            .mark_failed("io-1", "late")
+            .expect("history fallback must find the record");
         assert_eq!(recovered.state, TransferState::Failed);
     }
 
@@ -1465,7 +1552,9 @@ mod tests {
 
         let first = sender.handle_accept(&transfer_id).unwrap();
         assert!(
-            first.iter().any(|m| matches!(m, Message::FileTransferChunk(_))),
+            first
+                .iter()
+                .any(|m| matches!(m, Message::FileTransferChunk(_))),
             "first accept must start the chunk pump"
         );
 

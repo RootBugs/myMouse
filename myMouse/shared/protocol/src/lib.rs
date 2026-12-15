@@ -147,9 +147,7 @@ pub enum Message {
 fn has_unsigned_value_above_i64_max(message: &Message) -> bool {
     const LIMIT: u64 = i64::MAX as u64;
     match message {
-        Message::ClipboardUpdate(payload) => {
-            payload.timestamp_ms > LIMIT || payload.seq > LIMIT
-        }
+        Message::ClipboardUpdate(payload) => payload.timestamp_ms > LIMIT || payload.seq > LIMIT,
         Message::FileTransferOffer(offer) => offer.size > LIMIT,
         Message::FileTransferChunk(chunk) => chunk.offset > LIMIT,
         _ => false,

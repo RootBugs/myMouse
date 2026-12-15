@@ -86,7 +86,10 @@ impl TrustStore {
         let mut store = Self::default();
         for (id, value) in devices {
             if !is_valid_id(id) {
-                eprintln!("warning: trust store at {} contains invalid device id {id:?}; skipped", path.display());
+                eprintln!(
+                    "warning: trust store at {} contains invalid device id {id:?}; skipped",
+                    path.display()
+                );
                 continue;
             }
             match serde_json::from_value::<TrustedDevice>(value.clone()) {
@@ -203,7 +206,12 @@ impl TrustStore {
     pub fn fingerprint_map(&self) -> Vec<(String, String)> {
         self.devices
             .iter()
-            .filter_map(|(id, device)| device.fingerprint.as_ref().map(|fp| (id.clone(), fp.clone())))
+            .filter_map(|(id, device)| {
+                device
+                    .fingerprint
+                    .as_ref()
+                    .map(|fp| (id.clone(), fp.clone()))
+            })
             .collect()
     }
 }
@@ -283,7 +291,10 @@ mod tests {
         store.grant("pc-b", Capabilities::all());
         store.set_fingerprint("pc-b", "a".repeat(64));
         assert!(store.is_trusted("pc-b"));
-        assert!(!store.is_trusted("pc!b"), "sanitized collisions must not grant trust");
+        assert!(
+            !store.is_trusted("pc!b"),
+            "sanitized collisions must not grant trust"
+        );
         assert!(store.fingerprint("pc!b").is_none());
         store.revoke("pc-b");
         assert!(!store.is_trusted("pc-b"));
@@ -297,7 +308,15 @@ mod tests {
         assert!(!caps.clipboard);
         assert!(!caps.files);
         assert!(!caps.screen);
-        assert_eq!(Capabilities::all(), Capabilities { input: true, clipboard: true, files: true, screen: true });
+        assert_eq!(
+            Capabilities::all(),
+            Capabilities {
+                input: true,
+                clipboard: true,
+                files: true,
+                screen: true
+            }
+        );
     }
 
     #[test]
@@ -318,18 +337,34 @@ mod tests {
 
         let store = TrustStore::load(&path);
         assert!(store.is_trusted("pc-missing"));
-        assert_eq!(store.capabilities("pc-missing"), Some(&Capabilities::default()));
-        assert!(!store.allows_peer("pc-missing"), "missing capabilities must not grant access");
+        assert_eq!(
+            store.capabilities("pc-missing"),
+            Some(&Capabilities::default())
+        );
+        assert!(
+            !store.allows_peer("pc-missing"),
+            "missing capabilities must not grant access"
+        );
 
         assert!(store.is_trusted("pc-partial"));
         assert_eq!(
             store.capabilities("pc-partial"),
-            Some(&Capabilities { input: true, clipboard: false, files: false, screen: false })
+            Some(&Capabilities {
+                input: true,
+                clipboard: false,
+                files: false,
+                screen: false
+            })
         );
 
         assert_eq!(
             store.capabilities("pc-full"),
-            Some(&Capabilities { input: true, clipboard: false, files: true, screen: false })
+            Some(&Capabilities {
+                input: true,
+                clipboard: false,
+                files: true,
+                screen: false
+            })
         );
         assert_eq!(store.fingerprint("pc-full"), Some("aabb"));
     }
@@ -353,7 +388,10 @@ mod tests {
         let store = TrustStore::load(&path);
         assert!(store.is_trusted("pc-good"));
         assert_eq!(store.fingerprint("pc-good"), Some("deadbeef"));
-        assert!(!store.is_trusted("pc-broken"), "invalid entry must be skipped, not trusted");
+        assert!(
+            !store.is_trusted("pc-broken"),
+            "invalid entry must be skipped, not trusted"
+        );
         assert!(store.is_trusted("pc-other"));
         assert!(store.allows_peer("pc-good"));
         assert!(store.allows_peer("pc-other"));

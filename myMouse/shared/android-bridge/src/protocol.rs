@@ -1,6 +1,6 @@
 use mymouse_protocol::{
-    decode as proto_decode, encode as proto_encode, ClipboardPayload, FileChunk, FileOffer, Message,
-    ProtocolError,
+    decode as proto_decode, encode as proto_encode, ClipboardPayload, FileChunk, FileOffer,
+    Message, ProtocolError,
 };
 
 /// FFI-friendly protocol error.
@@ -27,28 +27,60 @@ impl From<ProtocolError> for BridgeProtocolError {
 /// binding directly to the Rust enum's serde/bincode representation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeMessage {
-    Hello { version: u16, device_id: String, name: String },
-    PairCode { code: String },
+    Hello {
+        version: u16,
+        device_id: String,
+        name: String,
+    },
+    PairCode {
+        code: String,
+    },
     PairApprove,
     PairReject,
-    InputEvent { target: String, payload: Vec<u8> },
-    Status { connected: bool, devices: Vec<String> },
-    Error { message: String },
+    InputEvent {
+        target: String,
+        payload: Vec<u8>,
+    },
+    Status {
+        connected: bool,
+        devices: Vec<String>,
+    },
+    Error {
+        message: String,
+    },
 
     // Phase 2 messages, exposed to the Android app through the same bridge.
     ClipboardUpdate(ClipboardPayload),
     FileTransferOffer(FileOffer),
-    FileTransferAccept { transfer_id: String },
-    FileTransferReject { transfer_id: String, reason: Option<String> },
+    FileTransferAccept {
+        transfer_id: String,
+    },
+    FileTransferReject {
+        transfer_id: String,
+        reason: Option<String>,
+    },
     FileTransferChunk(FileChunk),
-    FileTransferComplete { transfer_id: String },
-    FileTransferCancel { transfer_id: String, reason: Option<String> },
+    FileTransferComplete {
+        transfer_id: String,
+    },
+    FileTransferCancel {
+        transfer_id: String,
+        reason: Option<String>,
+    },
 }
 
 impl From<Message> for BridgeMessage {
     fn from(value: Message) -> Self {
         match value {
-            Message::Hello { version, device_id, name } => Self::Hello { version, device_id, name },
+            Message::Hello {
+                version,
+                device_id,
+                name,
+            } => Self::Hello {
+                version,
+                device_id,
+                name,
+            },
             Message::PairCode { code } => Self::PairCode { code },
             Message::PairApprove => Self::PairApprove,
             Message::PairReject => Self::PairReject,
@@ -58,10 +90,24 @@ impl From<Message> for BridgeMessage {
             Message::ClipboardUpdate(payload) => Self::ClipboardUpdate(payload),
             Message::FileTransferOffer(offer) => Self::FileTransferOffer(offer),
             Message::FileTransferAccept { transfer_id } => Self::FileTransferAccept { transfer_id },
-            Message::FileTransferReject { transfer_id, reason } => Self::FileTransferReject { transfer_id, reason },
+            Message::FileTransferReject {
+                transfer_id,
+                reason,
+            } => Self::FileTransferReject {
+                transfer_id,
+                reason,
+            },
             Message::FileTransferChunk(chunk) => Self::FileTransferChunk(chunk),
-            Message::FileTransferComplete { transfer_id } => Self::FileTransferComplete { transfer_id },
-            Message::FileTransferCancel { transfer_id, reason } => Self::FileTransferCancel { transfer_id, reason },
+            Message::FileTransferComplete { transfer_id } => {
+                Self::FileTransferComplete { transfer_id }
+            }
+            Message::FileTransferCancel {
+                transfer_id,
+                reason,
+            } => Self::FileTransferCancel {
+                transfer_id,
+                reason,
+            },
         }
     }
 }
@@ -69,7 +115,15 @@ impl From<Message> for BridgeMessage {
 impl From<BridgeMessage> for Message {
     fn from(value: BridgeMessage) -> Self {
         match value {
-            BridgeMessage::Hello { version, device_id, name } => Self::Hello { version, device_id, name },
+            BridgeMessage::Hello {
+                version,
+                device_id,
+                name,
+            } => Self::Hello {
+                version,
+                device_id,
+                name,
+            },
             BridgeMessage::PairCode { code } => Self::PairCode { code },
             BridgeMessage::PairApprove => Self::PairApprove,
             BridgeMessage::PairReject => Self::PairReject,
@@ -78,11 +132,27 @@ impl From<BridgeMessage> for Message {
             BridgeMessage::Error { message } => Self::Error { message },
             BridgeMessage::ClipboardUpdate(payload) => Self::ClipboardUpdate(payload),
             BridgeMessage::FileTransferOffer(offer) => Self::FileTransferOffer(offer),
-            BridgeMessage::FileTransferAccept { transfer_id } => Self::FileTransferAccept { transfer_id },
-            BridgeMessage::FileTransferReject { transfer_id, reason } => Self::FileTransferReject { transfer_id, reason },
+            BridgeMessage::FileTransferAccept { transfer_id } => {
+                Self::FileTransferAccept { transfer_id }
+            }
+            BridgeMessage::FileTransferReject {
+                transfer_id,
+                reason,
+            } => Self::FileTransferReject {
+                transfer_id,
+                reason,
+            },
             BridgeMessage::FileTransferChunk(chunk) => Self::FileTransferChunk(chunk),
-            BridgeMessage::FileTransferComplete { transfer_id } => Self::FileTransferComplete { transfer_id },
-            BridgeMessage::FileTransferCancel { transfer_id, reason } => Self::FileTransferCancel { transfer_id, reason },
+            BridgeMessage::FileTransferComplete { transfer_id } => {
+                Self::FileTransferComplete { transfer_id }
+            }
+            BridgeMessage::FileTransferCancel {
+                transfer_id,
+                reason,
+            } => Self::FileTransferCancel {
+                transfer_id,
+                reason,
+            },
         }
     }
 }
@@ -201,12 +271,7 @@ pub fn encode_captured_event(event: &CapturedEvent) -> Vec<u8> {
             push_i32(&mut out, *x);
             push_i32(&mut out, *y);
         }
-        CapturedEvent::MouseButton {
-            button,
-            down,
-            x,
-            y,
-        } => {
+        CapturedEvent::MouseButton { button, down, x, y } => {
             push_u32(&mut out, CAPTURED_EVENT_MOUSE_BUTTON_VARIANT);
             push_u32(&mut out, button.code());
             push_bool(&mut out, *down);
@@ -336,7 +401,11 @@ mod tests {
 
     #[test]
     fn captured_event_mouse_wheel_golden_vector() {
-        let event = CapturedEvent::MouseWheel { delta: -1, x: 10, y: 20 };
+        let event = CapturedEvent::MouseWheel {
+            delta: -1,
+            x: 10,
+            y: 20,
+        };
         let expected = vec![
             0x04, 0x00, 0x00, 0x00, // u32 LE variant MouseWheel = 4
             0xff, 0xff, 0xff, 0xff, // delta i32 LE = -1
@@ -385,7 +454,11 @@ mod tests {
         // The payload embedded in the frame is the backend CapturedEvent bytes...
         let payload_len_at = PROTOCOL_HEADER_LEN + 4 + 8 + local_id.len();
         assert_eq!(
-            u64::from_le_bytes(frame[payload_len_at..payload_len_at + 8].try_into().unwrap()),
+            u64::from_le_bytes(
+                frame[payload_len_at..payload_len_at + 8]
+                    .try_into()
+                    .unwrap()
+            ),
             payload.len() as u64
         );
         assert_eq!(&frame[payload_len_at + 8..], &payload[..]);

@@ -23,7 +23,8 @@
 | D-10 (Android default port 45552 vs backend 24800) | **Fixed & verified** — defaults aligned to **24800** in `BridgeContracts.kt`, `activity_pairing.xml`, `shared/android-bridge/src/discovery.rs`; android-bridge **34 tests pass**, Android `assembleDebug` BUILD SUCCESSFUL + 13 JVM tests (2026-12-15). Also corrected this audit's earlier wrong claim that the QR path carried the port — it does not (`pairing_uri()` has no `port=`) |
 | D-16 (macOS scaffold writes fake trust entry) | **Fixed (code change only)** — `AppModel.approvePairing()` no longer persists a placeholder `TrustedPeer`; **not compiled here** (no Swift toolchain on this host) — needs `swift build`/`swift test` on a Mac |
 | D-14 (swallowed save/persist/OS-write failures) | **Fixed & verified** — settings RPCs and the F2 emergency-stop notification now report `persisted: <bool>` and log failures; `clipboardUpdate.applied` reflects the real `clipboard::os::write()` result; the two-instance test's `applied == true` assertion (which encoded the bug) corrected to `false` for test mode; 150 backend tests green (2026-12-15) |
-| D-05, D-06 (fmt red), D-07..D-08, D-11..D-13, D-15, D-17..D-18 | **Open** — see §12 for the prioritized plan |
+| D-06 (`cargo fmt` red on all 3 crates) | **Fixed & verified** — one mechanical `cargo fmt` pass (19 files); all three `--check` exit **0**; full test suite re-run green (2026-12-15) |
+| D-05, D-07..D-08, D-11..D-13, D-15, D-17..D-18 | **Open** — see §12 for the prioritized plan |
 
 ---
 
@@ -175,14 +176,14 @@ device with all capabilities disabled) reaches `authorize_inbound_hello` and is 
 device name**, so the host UI cannot offer a re-pairing flow. That is a genuine (medium) feature
 gap, distinct from the impossible requirement above.
 
-### D-06 — MEDIUM · `cargo fmt` is red on all three crates at this commit
+### D-06 — MEDIUM · `cargo fmt` was red on all three crates — **RESOLVED 2026-12-15**
 
-**Re-verified at `b8fb6cf`:** `cargo fmt --all -- --check` exits **1** on `backend`,
+**Re-verified at `b8fb6cf`:** `cargo fmt --all -- --check` exited **1** on `backend`,
 `shared/protocol` and `shared/android-bridge`. `cargo clippy --locked --all-targets` exits **0**
 on all three but reports warnings (details in §7). The baseline audit recorded fmt as red and
-"accepted"; it is still red. Either run `cargo fmt` once (mechanical, separate commit, then
-re-run the full test suite) or record a documented exception — it cannot stay silently red once
-CI exists, because CI will fail on it.
+"accepted"; it could not stay silently red once CI exists, because CI will fail on it.
+**Resolution:** one mechanical `cargo fmt` pass across all three crates (19 files, no semantic
+change) — all three `--check` now exit **0**; full test suite re-run green afterwards.
 
 ### D-07 — MINOR · Benchmark report is stale and embeds a foreign absolute path
 
@@ -417,7 +418,7 @@ restart. `grep cancelTransfer` over the whole tree → **0 matches**: the UI can
 
 | Check | Command | Result |
 |---|---|---|
-| Format | `cargo fmt --manifest-path <crate> --all -- --check` | **FAIL (exit 1) on all 3 crates** — backend, `shared/protocol`, `shared/android-bridge` |
+| Format | `cargo fmt --manifest-path <crate> --all -- --check` | **PASS (exit 0) on all 3 crates** as of the D-06 fix (2026-12-15); was FAIL (exit 1) at `b8fb6cf` |
 | Clippy (backend) | `cargo clippy --manifest-path backend/Cargo.toml --locked --all-targets` | **exit 0**, 46 warning lines (bin 32 + bin-test 31 with 18 duplicates + 1 integration test) |
 | Clippy (protocol) | same, `shared/protocol` | **exit 0**, 1 warning (`repeat().take()` can be written more concisely) |
 | Clippy (bridge) | same, `shared/android-bridge` (short `CARGO_TARGET_DIR`) | **exit 0**, 0 warnings |
@@ -429,8 +430,9 @@ methods/fields/constants — `settings`, `held`, `release_matching`, `stop_hooks
 immediate derefs, `Default::default()` field assignment, unused `tokio::time::Sleep` ×2, and
 ignored `SendInput` return values.
 
-**Consequence:** fmt must be fixed or explicitly waived before CI is enabled (CI would be red on
-day one); clippy can be introduced with `-D warnings` only after the dead-code backlog is triaged.
+**Consequence:** fmt is now green (D-06 fixed 2026-12-15), so CI can include a `cargo fmt --check`
+job immediately. Clippy can be introduced with `-D warnings` only after the dead-code backlog is
+triaged; until then CI should run clippy in warn-only mode (exit 0 is already the status quo).
 
 ---
 

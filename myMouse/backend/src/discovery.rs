@@ -55,7 +55,9 @@ fn local_ip() -> Option<String> {
     socket.connect("8.8.8.8:80").ok()?;
     let address = socket.local_addr().ok()?.ip();
     match address {
-        std::net::IpAddr::V4(ip) if !ip.is_unspecified() && !ip.is_loopback() => Some(ip.to_string()),
+        std::net::IpAddr::V4(ip) if !ip.is_unspecified() && !ip.is_loopback() => {
+            Some(ip.to_string())
+        }
         _ => None,
     }
 }
@@ -75,7 +77,11 @@ impl Discovery {
 
     /// Advertise this install's real listener port and public fingerprint so
     /// discovered peers can pair and connect without copying values by hand.
-    pub fn start(&self, port: u16, fingerprint: &str) -> Result<mpsc::Receiver<Peer>, mdns_sd::Error> {
+    pub fn start(
+        &self,
+        port: u16,
+        fingerprint: &str,
+    ) -> Result<mpsc::Receiver<Peer>, mdns_sd::Error> {
         let (tx, rx) = mpsc::channel(32);
         let local_id = self.local_id.clone();
         let local_name = self.local_name.clone();

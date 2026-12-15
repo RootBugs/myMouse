@@ -63,12 +63,18 @@ impl TrustStoreModel {
         let document: serde_json::Value = match serde_json::from_str(&text) {
             Ok(value) => value,
             Err(error) => {
-                eprintln!("warning: corrupt android trust store at {} ({error}), using empty store", path.display());
+                eprintln!(
+                    "warning: corrupt android trust store at {} ({error}), using empty store",
+                    path.display()
+                );
                 return Self::default();
             }
         };
         let Some(devices) = document.get("devices").and_then(|value| value.as_object()) else {
-            eprintln!("warning: android trust store at {} has no device map, using empty store", path.display());
+            eprintln!(
+                "warning: android trust store at {} has no device map, using empty store",
+                path.display()
+            );
             return Self::default();
         };
 
@@ -167,7 +173,10 @@ mod tests {
         .unwrap();
         let store = TrustStoreModel::load(&path);
         assert!(store.is_trusted("pc-1"));
-        assert_eq!(store.get("pc-1").unwrap().capabilities, Capabilities::default());
+        assert_eq!(
+            store.get("pc-1").unwrap().capabilities,
+            Capabilities::default()
+        );
     }
 
     #[test]

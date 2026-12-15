@@ -55,7 +55,10 @@ impl ServerCertVerifier for PinnedVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, RustlsError> {
-        if self.fingerprints.contains(&fingerprint(end_entity.as_ref())) {
+        if self
+            .fingerprints
+            .contains(&fingerprint(end_entity.as_ref()))
+        {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(RustlsError::General("unpinned peer certificate".into()))
@@ -123,7 +126,12 @@ impl ClientCertVerifier for PinnedClientVerifier {
         _now: UnixTime,
     ) -> Result<ClientCertVerified, RustlsError> {
         let fp = fingerprint(end_entity.as_ref());
-        if self.pins.read().map(|pins| pins.contains_key(&fp)).unwrap_or(false) {
+        if self
+            .pins
+            .read()
+            .map(|pins| pins.contains_key(&fp))
+            .unwrap_or(false)
+        {
             Ok(ClientCertVerified::assertion())
         } else {
             Err(RustlsError::General("unpinned client certificate".into()))
@@ -172,11 +180,7 @@ pub struct Server {
 }
 
 impl Server {
-    pub async fn bind(
-        addr: &str,
-        cert_der: Vec<u8>,
-        key_der: Vec<u8>,
-    ) -> TransportResult<Self> {
+    pub async fn bind(addr: &str, cert_der: Vec<u8>, key_der: Vec<u8>) -> TransportResult<Self> {
         let listener = TcpListener::bind(addr).await?;
         let local_addr = listener.local_addr()?;
         crypto_provider();
@@ -278,10 +282,9 @@ impl Client {
             fingerprints: pinned.to_vec(),
             provider,
         };
-        let builder =
-            ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(verifier));
+        let builder = ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier));
         let config = match identity {
             Some((cert_der, key_der)) => builder.with_client_auth_cert(
                 vec![CertificateDer::from(cert_der)],
@@ -313,7 +316,10 @@ pub struct PeerStream {
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-async fn write_frame<S: AsyncWrite + Unpin>(stream: &mut S, message: &Message) -> TransportResult<()> {
+async fn write_frame<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    message: &Message,
+) -> TransportResult<()> {
     write_frame_with_timeout(stream, message, WRITE_TIMEOUT).await
 }
 
@@ -473,9 +479,13 @@ mod tests {
     #[tokio::test]
     async fn pinned_certificate_required() {
         let (server_cert, server_key, fingerprint) = test_cert();
-        let server = Server::bind("127.0.0.1:0", server_cert, server_key).await.unwrap();
+        let server = Server::bind("127.0.0.1:0", server_cert, server_key)
+            .await
+            .unwrap();
         let addr = server.local_addr();
-        assert!(Client::connect(addr, &["wrong-fingerprint".into()]).await.is_err());
+        assert!(Client::connect(addr, &["wrong-fingerprint".into()])
+            .await
+            .is_err());
         let stream = Client::connect(addr, &[fingerprint]).await.unwrap();
         assert!(stream.connected());
     }
@@ -514,13 +524,10 @@ mod tests {
         );
 
         // A pinned client certificate is accepted and attributed to its device.
-        let mut client = Client::connect_with_identity(
-            addr,
-            &[server_fp],
-            Some((client_cert, client_key)),
-        )
-        .await
-        .unwrap();
+        let mut client =
+            Client::connect_with_identity(addr, &[server_fp], Some((client_cert, client_key)))
+                .await
+                .unwrap();
         client
             .send(&Message::Hello {
                 version: mymouse_protocol::PROTOCOL_VERSION,
@@ -587,12 +594,9 @@ mod tests {
             connected: true,
             devices: vec![],
         };
-        let result = write_frame_with_timeout(
-            &mut Stalled,
-            &message,
-            std::time::Duration::from_millis(50),
-        )
-        .await;
+        let result =
+            write_frame_with_timeout(&mut Stalled, &message, std::time::Duration::from_millis(50))
+                .await;
 
         let error = result.expect_err("a stalled peer must not block writes forever");
         assert!(
@@ -607,11 +611,8 @@ mod tests {
         // read so its connection is torn down instead of leaving a dead peer
         // connected indefinitely.
         let (_writer, mut reader) = tokio::io::duplex(64);
-        let result = read_frame_with_timeout(
-            &mut reader,
-            std::time::Duration::from_millis(50),
-        )
-        .await;
+        let result =
+            read_frame_with_timeout(&mut reader, std::time::Duration::from_millis(50)).await;
 
         let error = result.expect_err("a silent peer must not block forever");
         assert!(

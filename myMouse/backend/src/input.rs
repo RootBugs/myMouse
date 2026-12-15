@@ -153,7 +153,10 @@ pub enum CapturedEvent {
         down: bool,
     },
     Hotkey(&'static str),
-    MouseMove { x: i32, y: i32 },
+    MouseMove {
+        x: i32,
+        y: i32,
+    },
     MouseButton {
         button: MouseButton,
         down: bool,
@@ -174,8 +177,7 @@ impl CapturedEvent {
     pub fn is_key_or_button_up(&self) -> bool {
         matches!(
             self,
-            CapturedEvent::Key { down: false, .. }
-                | CapturedEvent::MouseButton { down: false, .. }
+            CapturedEvent::Key { down: false, .. } | CapturedEvent::MouseButton { down: false, .. }
         )
     }
 
@@ -222,14 +224,21 @@ impl<'de> Deserialize<'de> for CapturedEvent {
                 down: bool,
             },
             Hotkey(String),
-            MouseMove { x: i32, y: i32 },
+            MouseMove {
+                x: i32,
+                y: i32,
+            },
             MouseButton {
                 button: MouseButton,
                 down: bool,
                 x: i32,
                 y: i32,
             },
-            MouseWheel { delta: i32, x: i32, y: i32 },
+            MouseWheel {
+                delta: i32,
+                x: i32,
+                y: i32,
+            },
         }
 
         match WireEvent::deserialize(deserializer)? {
@@ -251,20 +260,10 @@ impl<'de> Deserialize<'de> for CapturedEvent {
             // modifiers or type a key.
             WireEvent::Hotkey(_) => Err(D::Error::custom("hotkeys cannot be received from a peer")),
             WireEvent::MouseMove { x, y } => Ok(CapturedEvent::MouseMove { x, y }),
-            WireEvent::MouseButton {
-                button,
-                down,
-                x,
-                y,
-            } => Ok(CapturedEvent::MouseButton {
-                button,
-                down,
-                x,
-                y,
-            }),
-            WireEvent::MouseWheel { delta, x, y } => {
-                Ok(CapturedEvent::MouseWheel { delta, x, y })
+            WireEvent::MouseButton { button, down, x, y } => {
+                Ok(CapturedEvent::MouseButton { button, down, x, y })
             }
+            WireEvent::MouseWheel { delta, x, y } => Ok(CapturedEvent::MouseWheel { delta, x, y }),
         }
     }
 }
@@ -539,11 +538,7 @@ impl InputBridge {
         gate: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
         let fixed_target = target.to_string();
-        Self::with_target_provider(
-            outgoing,
-            gate,
-            Arc::new(move || Some(fixed_target.clone())),
-        )
+        Self::with_target_provider(outgoing, gate, Arc::new(move || Some(fixed_target.clone())))
     }
 
     /// Production constructor. `gate` reports whether a peer is connected and
@@ -676,12 +671,16 @@ impl InputBridge {
             if topology.handoff_target.is_none() {
                 if let CapturedEvent::MouseMove { x, y } = &event {
                     if *x >= 0 && *y >= 0 {
-                        let crossing = topology.layout.read().unwrap_or_else(|p| p.into_inner()).cross_from_index(
-                            &topology.local_device_id,
-                            topology.monitor_index,
-                            *x as u32,
-                            *y as u32,
-                        );
+                        let crossing = topology
+                            .layout
+                            .read()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .cross_from_index(
+                                &topology.local_device_id,
+                                topology.monitor_index,
+                                *x as u32,
+                                *y as u32,
+                            );
                         if let Some(crossing) = crossing {
                             if current_target.as_deref() == Some(crossing.target.as_str()) {
                                 topology.handoff_target = Some(crossing.target.clone());
@@ -886,10 +885,10 @@ mod win {
     use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        MapVirtualKeyW, SendInput, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-        KEYEVENTF_KEYUP, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE,
-        MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSE_EVENT_FLAGS, MOUSEINPUT, VIRTUAL_KEY,
-        INPUT,
+        MapVirtualKeyW, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+        KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC,
+        MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
+        MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, GetSystemMetrics, SetWindowsHookExW, TranslateMessage,
@@ -971,11 +970,7 @@ mod win {
         format!("VK({vk})")
     }
 
-    unsafe extern "system" fn keyboard_proc(
-        code: i32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let is_action = code as u32 == HC_ACTION;
         if is_action && lparam.0 != 0 {
             let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -1002,8 +997,7 @@ mod win {
                 // press, never on release, and never send it to the peer.
                 let event = if down
                     && info.vkCode == VK_M
-                    && flags & (MOD_CTRL | MOD_ALT | MOD_SHIFT)
-                        == (MOD_CTRL | MOD_ALT | MOD_SHIFT)
+                    && flags & (MOD_CTRL | MOD_ALT | MOD_SHIFT) == (MOD_CTRL | MOD_ALT | MOD_SHIFT)
                 {
                     Some(CapturedEvent::Hotkey(escape_hotkey()))
                 } else {
@@ -1111,33 +1105,30 @@ mod win {
 
     pub(super) fn start_hooks(bridge: Arc<Mutex<InputBridge>>) -> JoinHandle<()> {
         let _ = BRIDGE.set(bridge);
-        tokio::task::spawn_blocking(|| {
-            unsafe {
-                let Ok(module) = GetModuleHandleW(None) else {
-                    return;
-                };
-                let hinstance = HINSTANCE(module.0 as *mut c_void);
-                let Ok(keyboard) =
-                    SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), Some(hinstance), 0)
-                else {
-                    return;
-                };
-                let Ok(mouse) =
-                    SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(hinstance), 0)
-                else {
-                    let _ = UnhookWindowsHookEx(keyboard);
-                    return;
-                };
-                if let Ok(mut hooks) = HOOKS.lock() {
-                    *hooks = vec![keyboard.0 as isize, mouse.0 as isize];
-                }
-                let _guard = HookGuard(vec![keyboard.0 as isize, mouse.0 as isize]);
+        tokio::task::spawn_blocking(|| unsafe {
+            let Ok(module) = GetModuleHandleW(None) else {
+                return;
+            };
+            let hinstance = HINSTANCE(module.0 as *mut c_void);
+            let Ok(keyboard) =
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), Some(hinstance), 0)
+            else {
+                return;
+            };
+            let Ok(mouse) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(hinstance), 0)
+            else {
+                let _ = UnhookWindowsHookEx(keyboard);
+                return;
+            };
+            if let Ok(mut hooks) = HOOKS.lock() {
+                *hooks = vec![keyboard.0 as isize, mouse.0 as isize];
+            }
+            let _guard = HookGuard(vec![keyboard.0 as isize, mouse.0 as isize]);
 
-                let mut message = MSG::default();
-                while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-                    let _ = TranslateMessage(&message);
-                    let _ = windows::Win32::UI::WindowsAndMessaging::DispatchMessageW(&message);
-                }
+            let mut message = MSG::default();
+            while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+                let _ = TranslateMessage(&message);
+                let _ = windows::Win32::UI::WindowsAndMessaging::DispatchMessageW(&message);
             }
         })
     }
@@ -1307,14 +1298,18 @@ mod win {
         };
         let mut tracker = injected().lock().unwrap_or_else(|p| p.into_inner());
         let removed = match release {
-            InjectedRelease::Key(vk) => tracker.contains_key(vk) && {
-                tracker.note_key_up(vk);
-                true
-            },
-            InjectedRelease::Button(button) => tracker.contains_button(button) && {
-                tracker.note_button_up(button);
-                true
-            },
+            InjectedRelease::Key(vk) => {
+                tracker.contains_key(vk) && {
+                    tracker.note_key_up(vk);
+                    true
+                }
+            }
+            InjectedRelease::Button(button) => {
+                tracker.contains_button(button) && {
+                    tracker.note_button_up(button);
+                    true
+                }
+            }
         };
         if !removed {
             return false;
@@ -1392,7 +1387,11 @@ mod win {
     }
 
     pub(super) fn stop_hooks() {
-        let hooks = HOOKS.lock().unwrap_or_else(|p| p.into_inner()).drain(..).collect::<Vec<_>>();
+        let hooks = HOOKS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain(..)
+            .collect::<Vec<_>>();
         for hook in hooks {
             unsafe {
                 let _ = UnhookWindowsHookEx(HHOOK(hook as *mut c_void));
@@ -1522,7 +1521,10 @@ mod tests {
         match message {
             Message::InputEvent { target, payload } => {
                 assert_eq!(target, "pc-b");
-                assert_eq!(bincode::deserialize::<CapturedEvent>(&payload).unwrap(), event);
+                assert_eq!(
+                    bincode::deserialize::<CapturedEvent>(&payload).unwrap(),
+                    event
+                );
             }
             other => panic!("unexpected message: {other:?}"),
         }
@@ -1536,8 +1538,14 @@ mod tests {
         let mut bridge = InputBridge::with_connection_gate("pc-b", tx, Arc::new(|| false));
         bridge.forwarding = true;
         let suppress = bridge.handle(CapturedEvent::MouseMove { x: 10, y: 20 });
-        assert!(!suppress, "local input must reach the OS when no peer is connected");
-        assert!(rx.try_recv().is_err(), "event must not be sent without a peer");
+        assert!(
+            !suppress,
+            "local input must reach the OS when no peer is connected"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "event must not be sent without a peer"
+        );
     }
 
     #[test]
@@ -1546,7 +1554,10 @@ mod tests {
         let mut bridge = InputBridge::with_connection_gate("pc-b", tx, Arc::new(|| true));
         bridge.forwarding = true;
         let suppress = bridge.handle(CapturedEvent::MouseMove { x: 10, y: 20 });
-        assert!(suppress, "input must be consumed locally when it is sent to a peer");
+        assert!(
+            suppress,
+            "input must be consumed locally when it is sent to a peer"
+        );
         assert!(rx.try_recv().is_ok());
     }
 
@@ -1563,7 +1574,10 @@ mod tests {
             CapturedEvent::MouseMove { x: -3, y: 7 },
         ] {
             let bytes = bincode::serialize(&event).unwrap();
-            assert_eq!(bincode::deserialize::<CapturedEvent>(&bytes).unwrap(), event);
+            assert_eq!(
+                bincode::deserialize::<CapturedEvent>(&bytes).unwrap(),
+                event
+            );
         }
         let bad = bincode::serialize(&"Not a hotkey").unwrap();
         assert!(bincode::deserialize::<CapturedEvent>(&bad).is_err());
@@ -1572,20 +1586,49 @@ mod tests {
     // ===================== F1 regression tests =====================
 
     fn key_down(c: &str) -> CapturedEvent {
-        CapturedEvent::Key { key: c.into(), ctrl: false, alt: false, shift: false, down: true }
+        CapturedEvent::Key {
+            key: c.into(),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            down: true,
+        }
     }
     fn key_up(c: &str) -> CapturedEvent {
-        CapturedEvent::Key { key: c.into(), ctrl: false, alt: false, shift: false, down: false }
+        CapturedEvent::Key {
+            key: c.into(),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            down: false,
+        }
     }
 
     #[test]
     fn is_key_or_button_up_classification() {
         assert!(key_up("A").is_key_or_button_up());
         assert!(!key_down("A").is_key_or_button_up());
-        assert!(CapturedEvent::MouseButton { button: MouseButton::Left, down: false, x: 0, y: 0 }.is_key_or_button_up());
-        assert!(!CapturedEvent::MouseButton { button: MouseButton::Left, down: true, x: 0, y: 0 }.is_key_or_button_up());
+        assert!(CapturedEvent::MouseButton {
+            button: MouseButton::Left,
+            down: false,
+            x: 0,
+            y: 0
+        }
+        .is_key_or_button_up());
+        assert!(!CapturedEvent::MouseButton {
+            button: MouseButton::Left,
+            down: true,
+            x: 0,
+            y: 0
+        }
+        .is_key_or_button_up());
         assert!(!CapturedEvent::MouseMove { x: 1, y: 1 }.is_key_or_button_up());
-        assert!(!CapturedEvent::MouseWheel { delta: 1, x: 0, y: 0 }.is_key_or_button_up());
+        assert!(!CapturedEvent::MouseWheel {
+            delta: 1,
+            x: 0,
+            y: 0
+        }
+        .is_key_or_button_up());
         assert!(key_up("A").is_key_or_button());
         assert!(key_down("A").is_key_or_button());
     }
@@ -1595,8 +1638,14 @@ mod tests {
         // F1: serialization failure must return an error, never empty bytes.
         let event = key_up("A");
         let payload = InputBridge::serialize_event(&event).expect("serialization must succeed");
-        assert!(!payload.is_empty(), "a non-empty event must not serialize to empty bytes");
-        assert_eq!(bincode::deserialize::<CapturedEvent>(&payload).unwrap(), event);
+        assert!(
+            !payload.is_empty(),
+            "a non-empty event must not serialize to empty bytes"
+        );
+        assert_eq!(
+            bincode::deserialize::<CapturedEvent>(&payload).unwrap(),
+            event
+        );
     }
 
     #[test]
@@ -1615,16 +1664,28 @@ mod tests {
 
         let up = key_up("A");
         let result = bridge.handle_result(up.clone());
-        assert!(result.is_err(), "key-up on a dead channel must not report sent");
+        assert!(
+            result.is_err(),
+            "key-up on a dead channel must not report sent"
+        );
         assert_ne!(result.ok(), Some(true));
-        assert_eq!(bridge.last_send_error(), Some(&InputSendError::ChannelClosed));
+        assert_eq!(
+            bridge.last_send_error(),
+            Some(&InputSendError::ChannelClosed)
+        );
         // `handle` never silently suppresses local input on send failure.
         let (tx2, rx2) = tokio::sync::mpsc::unbounded_channel();
         let mut bridge2 = InputBridge::with_sender("pc-b", tx2);
         bridge2.forwarding = true;
         drop(rx2);
-        assert!(!bridge2.handle(up), "a failed key-up must not suppress local input");
-        assert!(!bridge2.forwarding, "a dead forwarding channel pauses capture");
+        assert!(
+            !bridge2.handle(up),
+            "a failed key-up must not suppress local input"
+        );
+        assert!(
+            !bridge2.forwarding,
+            "a dead forwarding channel pauses capture"
+        );
     }
 
     #[test]
@@ -1658,7 +1719,13 @@ mod tests {
         bridge.forwarding = true;
         assert_eq!(bridge.current_sequence(), 0);
 
-        let events = [key_down("A"), key_up("A"), key_down("B"), key_up("B"), key_down("C")];
+        let events = [
+            key_down("A"),
+            key_up("A"),
+            key_down("B"),
+            key_up("B"),
+            key_down("C"),
+        ];
         for event in &events {
             assert!(bridge.handle(event.clone()));
         }
@@ -1704,14 +1771,28 @@ mod tests {
         assert!(tracker.contains_key(virtual_key("A")));
 
         // Release exactly the matching key.
-        assert_eq!(tracker.release_matching(&key_up("A")), Some(InjectedRelease::Key(virtual_key("A"))));
+        assert_eq!(
+            tracker.release_matching(&key_up("A")),
+            Some(InjectedRelease::Key(virtual_key("A")))
+        );
         assert!(!tracker.contains_key(virtual_key("A")));
-        assert!(tracker.contains_key(virtual_key("B")), "other keys remain held");
+        assert!(
+            tracker.contains_key(virtual_key("B")),
+            "other keys remain held"
+        );
         assert!(tracker.contains_button(MouseButton::Left));
 
         // Release exactly the matching button.
-        let up = CapturedEvent::MouseButton { button: MouseButton::Left, down: false, x: 0, y: 0 };
-        assert_eq!(tracker.release_matching(&up), Some(InjectedRelease::Button(MouseButton::Left)));
+        let up = CapturedEvent::MouseButton {
+            button: MouseButton::Left,
+            down: false,
+            x: 0,
+            y: 0,
+        };
+        assert_eq!(
+            tracker.release_matching(&up),
+            Some(InjectedRelease::Button(MouseButton::Left))
+        );
         assert!(!tracker.contains_button(MouseButton::Left));
         assert!(tracker.contains_key(virtual_key("B")));
 
@@ -1731,7 +1812,10 @@ mod tests {
             down: false,
         };
         let bytes = bincode::serialize(&event).unwrap();
-        assert_eq!(bincode::deserialize::<CapturedEvent>(&bytes).unwrap(), event);
+        assert_eq!(
+            bincode::deserialize::<CapturedEvent>(&bytes).unwrap(),
+            event
+        );
     }
 
     #[test]
@@ -1752,7 +1836,10 @@ mod tests {
             },
         ] {
             let bytes = bincode::serialize(&event).unwrap();
-            assert_eq!(bincode::deserialize::<CapturedEvent>(&bytes).unwrap(), event);
+            assert_eq!(
+                bincode::deserialize::<CapturedEvent>(&bytes).unwrap(),
+                event
+            );
         }
     }
 

@@ -17,7 +17,10 @@ const WAIT: Duration = Duration::from_secs(15);
 const STOPPED_FILE: &str = "input-stopped.json";
 
 /// Collect lines until a matching notification/result predicate or timeout.
-async fn wait_for(lines: &mut Lines<BufReader<ChildStdout>>, mut pred: impl FnMut(&Value) -> bool) -> Value {
+async fn wait_for(
+    lines: &mut Lines<BufReader<ChildStdout>>,
+    mut pred: impl FnMut(&Value) -> bool,
+) -> Value {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -46,7 +49,11 @@ fn stopped_path(config: &Path) -> std::path::PathBuf {
 async fn emergency_stop_persists_across_respawn_and_never_auto_resumes() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().to_path_buf();
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
 
     // ---- First process: call stopInput ----
     let mut first = Command::new(env!("CARGO_BIN_EXE_mymouse-backend"));
@@ -72,7 +79,10 @@ async fn emergency_stop_persists_across_respawn_and_never_auto_resumes() {
         Some(true),
         "fresh install starts with input running"
     );
-    assert!(!stopped_path(&config).exists(), "no stopped file on a fresh install");
+    assert!(
+        !stopped_path(&config).exists(),
+        "no stopped file on a fresh install"
+    );
 
     // stopInput
     stdin1
@@ -84,11 +94,20 @@ async fn emergency_stop_persists_across_respawn_and_never_auto_resumes() {
             && v.get("enabled").and_then(Value::as_bool) == Some(false)
     })
     .await;
-    assert_eq!(stopped_notify.get("enabled").and_then(Value::as_bool), Some(false));
+    assert_eq!(
+        stopped_notify.get("enabled").and_then(Value::as_bool),
+        Some(false)
+    );
     // Persisted file next to existing config/state.
-    assert!(stopped_path(&config).exists(), "stopped state must be persisted to disk");
+    assert!(
+        stopped_path(&config).exists(),
+        "stopped state must be persisted to disk"
+    );
     let persisted = std::fs::read_to_string(stopped_path(&config)).unwrap();
-    assert!(persisted.trim() == "true", "persisted stopped=true, got {persisted}");
+    assert!(
+        persisted.trim() == "true",
+        "persisted stopped=true, got {persisted}"
+    );
 
     // Kill (simulate Electron shell respawning the backend).
     child1.kill().await.unwrap();
@@ -117,17 +136,30 @@ async fn emergency_stop_persists_across_respawn_and_never_auto_resumes() {
         "respawned backend must re-apply persisted stopped + NOT auto-resume"
     );
     // File still says stopped.
-    assert_eq!(std::fs::read_to_string(stopped_path(&config)).unwrap().trim(), "true");
+    assert_eq!(
+        std::fs::read_to_string(stopped_path(&config))
+            .unwrap()
+            .trim(),
+        "true"
+    );
 
     // ---- resumeInput clears persisted state ----
-    stdin2.write_all(b"{\"id\":2,\"method\":\"resumeInput\"}\n").await.unwrap();
+    stdin2
+        .write_all(b"{\"id\":2,\"method\":\"resumeInput\"}\n")
+        .await
+        .unwrap();
     let resumed = wait_for(&mut lines2, |v| {
         v.get("notification").and_then(Value::as_str) == Some("inputState")
             && v.get("enabled").and_then(Value::as_bool) == Some(true)
     })
     .await;
     assert_eq!(resumed.get("enabled").and_then(Value::as_bool), Some(true));
-    assert_eq!(std::fs::read_to_string(stopped_path(&config)).unwrap().trim(), "false");
+    assert_eq!(
+        std::fs::read_to_string(stopped_path(&config))
+            .unwrap()
+            .trim(),
+        "false"
+    );
 
     child2.kill().await.unwrap();
 }

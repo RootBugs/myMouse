@@ -136,7 +136,9 @@ impl Drop for TestInstance {
 
 #[tokio::test]
 async fn transfers_clipboard_and_file_over_pinned_tls() {
-    timeout(Duration::from_secs(45), run_transfer()).await.expect("two-instance transfer test timed out");
+    timeout(Duration::from_secs(45), run_transfer())
+        .await
+        .expect("two-instance transfer test timed out");
 }
 
 async fn run_transfer() {
@@ -172,12 +174,13 @@ async fn run_transfer() {
             json!({ "saveDir": save_dir.to_string_lossy(), "autoAccept": false }),
         )
         .await;
-    assert_eq!(settings["result"]["ok"], true, "settings failed: {settings}");
+    assert_eq!(
+        settings["result"]["ok"], true,
+        "settings failed: {settings}"
+    );
 
     let marker = "clipboard delivered over pinned TLS";
-    let sent = a
-        .rpc(2, "sendClipboard", json!({ "text": marker }))
-        .await;
+    let sent = a.rpc(2, "sendClipboard", json!({ "text": marker })).await;
     assert_eq!(sent["result"]["ok"], true, "sendClipboard failed: {sent}");
     let clipboard = b.wait_for_notification("clipboardUpdate").await;
     assert_eq!(clipboard["deviceId"], "pc-a");
@@ -212,7 +215,10 @@ async fn run_transfer() {
     let accepted = b
         .rpc(4, "acceptTransfer", json!({ "transferId": transfer_id }))
         .await;
-    assert_eq!(accepted["result"]["ok"], true, "acceptTransfer failed: {accepted}");
+    assert_eq!(
+        accepted["result"]["ok"], true,
+        "acceptTransfer failed: {accepted}"
+    );
 
     let completed = b.wait_for_transfer(&transfer_id, "completed").await;
     let saved_path = completed["path"]
