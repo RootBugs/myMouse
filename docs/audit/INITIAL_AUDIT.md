@@ -19,7 +19,7 @@
 | D-02 (README "no Android SDK") | **Fixed** — README + `docs/limitations.md` now state the verified build/test facts |
 | D-03 (android README "wrapper is a placeholder") | **Fixed** — wrapper claims corrected to match the git index |
 | D-09 (dual docs trees) | **Fixed** — single repo-root `docs/` tree; links + `benchmark.ps1` report path updated |
-| D-04 (no license/SECURITY/CI) | **Mostly fixed** — `LICENSE` (Apache-2.0, canonical text), `SECURITY.md`, `docs/adr/0001-license-selection.md`, **and CI** (`.github/workflows/ci.yml`: fmt, clippy, cargo test ×3, typecheck+vitest, Android build+JVM tests, cargo-deny+license gates, Windows artifact validation, informational macOS job) added 2026-12-15; **still open:** CONTRIBUTING/CODE_OF_CONDUCT/CHANGELOG, issue+PR templates |
+| D-04 (no license/SECURITY/CI) | **Mostly fixed** — `LICENSE` (Apache-2.0, canonical text), `SECURITY.md`, `docs/adr/0001-license-selection.md`, **and CI** (`.github/workflows/ci.yml`: fmt, clippy, cargo test ×3, typecheck+vitest, Android build+JVM tests, cargo-deny+license gates, Windows artifact validation, informational macOS job) added 2026-12-15; CONTRIBUTING/CODE_OF_CONDUCT/CHANGELOG, issue+PR templates added in `eafb66b`. **Still open:** the first push that actually runs the workflow on GitHub |
 | D-19 (dependency vulns / maintenance status) | **Gated & mostly fixed** — serde_json →1.0.157 (3 RUSTSEC vulns gone), serde →1.0.230 + pin-project-lite →0.2.19 (yanked gone), `license` fields added to all 3 Cargo.toml, `deny.toml` + CI gates in place; **open:** bincode unmaintained (documented ignore), 22 npm **dev**-dependency vulns needing major bumps (prod: 0) |
 | D-10 (Android default port 45552 vs backend 24800) | **Fixed & verified** — defaults aligned to **24800** in `BridgeContracts.kt`, `activity_pairing.xml`, `shared/android-bridge/src/discovery.rs`; android-bridge **34 tests pass**, Android `assembleDebug` BUILD SUCCESSFUL + 13 JVM tests (2026-12-15). Also corrected this audit's earlier wrong claim that the QR path carried the port — it does not (`pairing_uri()` has no `port=`) |
 | D-16 (macOS scaffold writes fake trust entry) | **Fixed (code change only)** — `AppModel.approvePairing()` no longer persists a placeholder `TrustedPeer`; **not compiled here** (no Swift toolchain on this host) — needs `swift build`/`swift test` on a Mac |
@@ -27,7 +27,8 @@
 | D-06 (`cargo fmt` red on all 3 crates) | **Fixed & verified** — one mechanical `cargo fmt` pass (19 files); all three `--check` exit **0**; full test suite re-run green (2026-12-15) |
 | D-15 (zero `// SAFETY:` comments, ignored release-path `SendInput` returns) | **Fixed & verified** — all 18 `unsafe` occurrences documented with invariants; the 3 ignored release-path `SendInput` counts now log `sent/expected`; fmt check + backend 150 green (2026-12-15) |
 | D-07 (stale benchmark report) | **Fixed & verified** — `npm run benchmark` re-run at HEAD 2026-12-15 (exit 0): fresh dated numbers, real log paths, honest reconnect disclaimer kept; generator footer link corrected to IMPLEMENTATION_ROADMAP |
-| D-05, D-08 (partial: banners done, inner drift remains), D-11..D-13, D-17..D-18 | **Open** — see §12 for the prioritized plan |
+| D-08 (stale checkboxes / version drift across dated plans) | **Fixed under the dated-record policy** — all **10** files under `docs/superpowers/` now carry a superseded-status banner (last 5 in `c7ee32f`, 2026-12-15); inner numbers/boxes deliberately left as written (they are dated records). Verified by a banner-grep across the whole tree (10/10) |
+| D-05, D-11..D-13, D-17..D-18 | **Open** — see §12 for the prioritized plan |
 
 ---
 
@@ -218,8 +219,12 @@ generator (`scripts/benchmark.ps1`) was also fixed: its footer linked the supers
   `package.json` pins `electron 45.6.1`.
 - Test counts quoted in audits (115/123/26) match **no** document at HEAD (actual: 150 backend,
   11 protocol, 34 bridge, 112 frontend).
-- **Partial remediation 2026-12-15:** superseded-status banners added to the stale documents;
-  count/version numbers inside historical records were left as written (they are dated records).
+- **Resolved 2026-12-15:** every stale item above lives in a dated record, so the
+  dated-record policy applies — all 10 files under `docs/superpowers/` now carry a
+  superseded-status banner (final 5 in commit `c7ee32f`; verified by banner-grep 10/10).
+  Inner count/version numbers were intentionally left as written (they describe the
+  moment the record was made); current numbers live in `docs/PROJECT_STATUS.md` and
+  `docs/testing/FEATURE_VERIFICATION_MATRIX.md`.
 
 ### D-09 — MINOR · Two `docs/superpowers/` trees at different roots — **RESOLVED 2026-12-15**
 
@@ -576,7 +581,9 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
 2. D-04: choose a license (dependency-compatible: `ring` is MIT/Apache-2.0, `rustls` MIT/Apache-2.0,
    `mdns-sd` MIT, `bincode` MIT, Electron MIT, AGP/Kotlin Apache-2.0 → **MIT or Apache-2.0 both
    viable**; recommend **Apache-2.0** for the patent grant) and add `SECURITY.md`.
-3. D-02/D-03/D-07/D-08/D-09: correct every false or stale doc claim; one pass, one commit.
+3. ~~D-02/D-03/D-07/D-08/D-09: correct every false or stale doc claim; one pass, one commit.~~
+   **Done 2026-12-15** — D-02/D-03/D-09 in `98587b0`, D-07 in `ee9f8d9`, D-08 banners in
+   `c7ee32f` (dated-record policy: banner the record, keep its inner numbers).
 4. D-10: align the Android/bridge default port to 24800 (constant + layout default + test).
 5. D-16: stop the macOS scaffold from writing the fake `scaffold-peer` trust entry.
 6. D-14: stop swallowing `save_settings` / `persist_input_stopped` / OS clipboard-write failures

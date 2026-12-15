@@ -39,7 +39,10 @@ All on branch `bot/integrated`, each verified before commit:
 | `ce433a6` | **P1 9/10**: `FEATURE_VERIFICATION_MATRIX.md` (three-state) + `THREAT_MODEL.md` |
 | `b709682` | **D-15**: `// SAFETY:` on all 18 `unsafe` sites; release-path `SendInput` short counts logged |
 | `d271c47` | **Required docs**: `ARCHITECTURE.md`, `IMPLEMENTATION_ROADMAP.md`, `KNOWN_LIMITATIONS.md`, this file; superseded banners on the old limitations/roadmap docs |
-| (next) | **P1 12**: Cargo workspace — one lock + one `target/`, all path references updated, full suite + deny + smoke + dist re-verified |
+| `079ffcc` | **P1 12**: Cargo workspace — one lock + one `target/`, all path references updated, full suite + deny + smoke + dist re-verified |
+| `ee9f8d9` | **D-07**: benchmark re-run at HEAD — fresh dated numbers, real log paths, honest reconnect disclaimer kept |
+| `c7ee32f` | **D-08**: superseded-status banners on the last 5 dated superpowers records (10/10 tree-wide verified) |
+| `eafb66b` | **Open-source community files (Stream 5)**: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md` (19/19 hashes verified), `.github` issue+PR templates, `THIRD-PARTY-NOTICES.md`; `license: Apache-2.0` added to `package.json`; README documentation index + Node 26 prerequisite |
 
 ## Next up (plan: `docs/audit/INITIAL_AUDIT.md` §12)
 
@@ -48,9 +51,10 @@ All on branch `bot/integrated`, each verified before commit:
 2. ~~**P1 12:** Cargo workspace~~ **Done 2026-12-15** — one lock + one `target/`, all path
    references updated, full verification re-run (see the commit ledger above).
 3. **P1 8b:** devDependency major bumps to clear the 22 remaining npm audit findings.
-4. **Open-source prep:** CONTRIBUTING / CODE_OF_CONDUCT / CHANGELOG, `.github` issue+PR
-   templates, README rewrite, THIRD-PARTY-NOTICES, and the first push that actually runs CI.
-5. **Defects:** D-05, D-07 (benchmark stale), D-08, D-11, D-12, D-13, D-17, D-18; then
+4. ~~**Open-source prep:** CONTRIBUTING / CODE_OF_CONDUCT / CHANGELOG, `.github` issue+PR
+   templates, THIRD-PARTY-NOTICES~~ **Done 2026-12-15** (`eafb66b`) — remaining: the first
+   push that actually runs the CI workflow on GitHub.
+5. **Defects:** D-05, D-11, D-12, D-13, D-17, D-18; then
    P2 product work (return-to-local + DPI, replay protection, transfer history).
 6. **Field verification:** two physical PCs, Android device, macOS build — the only way any
    row reaches the *Hardware-verified* state.
