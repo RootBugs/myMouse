@@ -2,7 +2,10 @@ package com.mymouse.android.bridge
 
 import java.io.Closeable
 
-const val DEFAULT_MYMOUSE_PORT: Int = 45552
+// Default TLS listener port — must match the backend's MYMOUSE_PORT default
+// (backend/src/main.rs: `.unwrap_or(24800)`). The old fixed discovery port
+// 45552 was removed from the backend; keep these aligned.
+const val DEFAULT_MYMOUSE_PORT: Int = 24800
 const val FINGERPRINT_HEX_LENGTH: Int = 64
 
 /** Explicit failure for features a chosen implementation cannot perform. */

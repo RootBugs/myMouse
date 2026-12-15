@@ -19,7 +19,7 @@
 
         <EditText android:id="@+id/hostAddressInput" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Host LAN address or hostname" android:inputType="textUri" />
 
-        <EditText android:id="@+id/hostPortInput" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Host port (default 45552)" android:inputType="number" android:text="45552" />
+        <EditText android:id="@+id/hostPortInput" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Host port (default 24800)" android:inputType="number" android:text="24800" />
 
         <EditText android:id="@+id/fingerprintInput" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Host certificate SHA-256 (64 hex chars)" android:inputType="text" />
 

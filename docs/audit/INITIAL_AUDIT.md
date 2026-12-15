@@ -20,7 +20,9 @@
 | D-03 (android README "wrapper is a placeholder") | **Fixed** — wrapper claims corrected to match the git index |
 | D-09 (dual docs trees) | **Fixed** — single repo-root `docs/` tree; links + `benchmark.ps1` report path updated |
 | D-04 (no license/SECURITY/CI) | **Partially fixed** — `LICENSE` (Apache-2.0, canonical text), `SECURITY.md`, and `docs/adr/0001-license-selection.md` (dependency-license evidence) added 2026-12-15; **still open:** CONTRIBUTING/CODE_OF_CONDUCT/CHANGELOG, issue+PR templates, all CI |
-| D-05, D-06 (fmt red), D-07..D-08 (banners done, counts open), D-10..D-18 | **Open** — see §12 for the prioritized plan |
+| D-10 (Android default port 45552 vs backend 24800) | **Fixed & verified** — defaults aligned to **24800** in `BridgeContracts.kt`, `activity_pairing.xml`, `shared/android-bridge/src/discovery.rs`; android-bridge **34 tests pass**, Android `assembleDebug` BUILD SUCCESSFUL + 13 JVM tests (2026-12-15). Also corrected this audit's earlier wrong claim that the QR path carried the port — it does not (`pairing_uri()` has no `port=`) |
+| D-16 (macOS scaffold writes fake trust entry) | **Fixed (code change only)** — `AppModel.approvePairing()` no longer persists a placeholder `TrustedPeer`; **not compiled here** (no Swift toolchain on this host) — needs `swift build`/`swift test` on a Mac |
+| D-05, D-06 (fmt red), D-07..D-08, D-11..D-15, D-17..D-18 | **Open** — see §12 for the prioritized plan |
 
 ---
 
@@ -226,10 +228,18 @@ Verified by grep:
 | `shared/android-bridge/src/discovery.rs:18` `DEFAULT_PORT` | **45552** |
 | Docs (`README.md:147-148`, `docs/limitations.md:131`) | say 45552 is **gone** |
 
-Impact: Android manual pairing defaults to a port nothing listens on. The QR path is safe
-(`PairingActivity.kt:174` reads `port=` from the URI), so the failure mode is "user types the
-host address, leaves the default port, connection refused" — and Android is untested, so nobody
-has hit it yet.
+Impact: Android defaulted to a port nothing listens on — **in every path, including QR**:
+the backend's `pairing_uri()` (`backend/src/pairing.rs:57-58`) emits only
+`mymouse://pair?code=...&id=...` with **no `port` parameter**, so
+`PairingActivity.kt:174` never receives one and always fell back to the wrong default. The
+failure mode is "user enters host address, leaves the default port, connection refused" —
+and Android is untested, so nobody has hit it yet.
+
+**Fixed 2026-12-15:** default aligned to **24800** in `BridgeContracts.kt`,
+`activity_pairing.xml` (hint + prefill) and `shared/android-bridge/src/discovery.rs`
+(with comments pinning them to the backend's `MYMOUSE_PORT` default). A separate
+improvement (not done here): add `port=` to `pairing_uri()` so the QR carries the real
+listener port when `MYMOUSE_PORT` is overridden.
 
 ### D-11 — MEDIUM · Three persisted settings are dead (UI offers them, nothing reads them)
 

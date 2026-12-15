@@ -15,7 +15,10 @@ pub struct DiscoveredPeer {
 }
 
 pub const SERVICE_TYPE: &str = "_mymouse._tcp.";
-pub const DEFAULT_PORT: u16 = 45552;
+/// Default TLS listener port — must match the backend's `MYMOUSE_PORT` default
+/// (backend `main.rs`: `.unwrap_or(24800)`). The old fixed discovery port
+/// 45552 was removed from the backend; keep these aligned.
+pub const DEFAULT_PORT: u16 = 24800;
 
 /// Parse a service instance name in the form `name@id` (same as backend).
 pub fn parse_service_name(service: &str) -> Option<(String, String)> {
