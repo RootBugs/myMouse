@@ -927,6 +927,13 @@ mod win {
     impl Drop for HookGuard {
         fn drop(&mut self) {
             for hook in self.0.drain(..) {
+                // SAFETY: every value was returned by a successful
+                // `SetWindowsHookExW` (stored in `start_hooks`) and is only
+                // unhooked here. `UnhookWindowsHookEx` validates the handle
+                // and returns FALSE for a stale/duplicate value without
+                // touching user memory — relevant because `stop_hooks` may
+                // already have unhooked the same value before this guard
+                // drops; that second call fails benignly, it is not UB.
                 unsafe {
                     let _ = UnhookWindowsHookEx(HHOOK(hook as *mut c_void));
                 }
@@ -960,6 +967,8 @@ mod win {
             112..=135 => return format!("F{}", vk - 111),
             _ => {}
         }
+        // SAFETY: `MapVirtualKeyW` is a pure query with no pointer arguments;
+        // `vk` is a u32 code, so no memory is read or written.
         let mapped = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) };
         let ch = char::from_u32(mapped & 0xffff)
             .filter(|c| !c.is_control())
@@ -970,9 +979,17 @@ mod win {
         format!("VK({vk})")
     }
 
+    // SAFETY (contract of a WH_KEYBOARD_LL hook): Windows calls this on the
+    // installing thread's message loop and guarantees `lparam` points to a
+    // valid `KBDLLHOOKSTRUCT` when `code == HC_ACTION` — both preconditions
+    // are checked before the dereference below (`HC_ACTION` guard +
+    // `lparam.0 != 0`). The struct is only read, never stored beyond the
+    // call, and every exit path forwards via `CallNextHookEx` as required.
     unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let is_action = code as u32 == HC_ACTION;
         if is_action && lparam.0 != 0 {
+            // SAFETY: see the function contract above — valid under the
+            // `HC_ACTION` + non-null guard this deref sits behind.
             let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
             // Injected events come from our own SendInput; ignore them so they
             // cannot be forwarded back to the peer (loop prevention).
@@ -1025,6 +1042,10 @@ mod win {
         CallNextHookEx(None, code, wparam, lparam)
     }
 
+    // SAFETY (contract of a WH_MOUSE_LL hook): same guarantees as
+    // `keyboard_proc` — called on our message loop, `lparam` points to a
+    // valid `MSLLHOOKSTRUCT` under `code == HC_ACTION`, read-only use, and
+    // every path forwards with `CallNextHookEx`.
     unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         const WM_LBUTTONDOWN: u32 = 0x0201;
         const WM_LBUTTONUP: u32 = 0x0202;
@@ -1039,6 +1060,8 @@ mod win {
 
         let is_action = code as u32 == HC_ACTION;
         if is_action && lparam.0 != 0 {
+            // SAFETY: valid under the `HC_ACTION` + non-null guard above —
+            // the hook contract guarantees an `MSLLHOOKSTRUCT` here.
             let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
             let injected = (info.flags & 0x01) != 0 || (info.dwExtraInfo & 0x1) != 0;
             if !injected {
@@ -1105,6 +1128,13 @@ mod win {
 
     pub(super) fn start_hooks(bridge: Arc<Mutex<InputBridge>>) -> JoinHandle<()> {
         let _ = BRIDGE.set(bridge);
+        // SAFETY: low-level hooks must be installed on a thread that runs a
+        // message loop — that is exactly what this blocking task does
+        // (`GetMessageW` below), so the callbacks are guaranteed to be
+        // dispatched. `GetModuleHandleW(None)` yields a valid module handle
+        // for this process; both `SetWindowsHookExW` results are checked and
+        // the `HookGuard` (plus `HOOKS` for `stop_hooks`) unhooks whatever
+        // was successfully installed, including the early-return paths.
         tokio::task::spawn_blocking(|| unsafe {
             let Ok(module) = GetModuleHandleW(None) else {
                 return;
@@ -1134,8 +1164,12 @@ mod win {
     }
 
     fn absolute_move(x: i32, y: i32) -> INPUT {
+        // SAFETY: `GetSystemMetrics` is a pure query with no pointer
+        // arguments; it reads display metrics for the calling session.
         let origin_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
         let origin_y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+        // `.max(1)` keeps the later division in `normalize_coordinate`
+        // non-zero even on a degenerate virtual-screen configuration.
         let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1);
         let height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1);
         let mut input = INPUT::default();
@@ -1152,6 +1186,9 @@ mod win {
     }
 
     fn key_input(vk: u16, down: bool) -> INPUT {
+        // SAFETY: `MapVirtualKeyW` is a pure query (no pointer arguments);
+        // a zero/absent mapping simply yields `wScan = 0`, which SendInput
+        // accepts.
         let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) as u16 };
         let mut input = INPUT::default();
         input.r#type = INPUT_KEYBOARD;
@@ -1257,6 +1294,11 @@ mod win {
         }
         if !inputs.is_empty() {
             let expected = inputs.len() as u32;
+            // SAFETY: `inputs` is a live slice of fully initialised `INPUT`
+            // values (each field set above) and `size_of::<INPUT>()` matches
+            // the element size `SendInput` expects. The return value is
+            // checked: a short count is logged so a partially injected batch
+            // is visible instead of silent.
             let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
             if sent != expected {
                 eprintln!("mymouse: SendInput sent {sent}/{expected} events");
@@ -1285,8 +1327,15 @@ mod win {
             };
             inputs.push(input);
         }
-        unsafe {
-            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        // SAFETY: `inputs` holds fully initialised `INPUT` values and the
+        // size argument matches `size_of::<INPUT>()`. Unlike `inject`, the
+        // return value used to be dropped silently — a short count here
+        // means modifier keys can stay held on the local machine, so it is
+        // logged (D-15: no silent failure on the release path either).
+        let expected = inputs.len() as u32;
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent != expected {
+            eprintln!("mymouse: modifier release SendInput sent {sent}/{expected} events");
         }
     }
 
@@ -1338,8 +1387,13 @@ mod win {
                 inputs.push(input);
             }
         }
-        unsafe {
-            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        // SAFETY: fully initialised `INPUT` slice, element-size argument
+        // matches. Return value logged instead of dropped: a short count
+        // means the named key/button may still be held (D-15).
+        let expected = inputs.len() as u32;
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent != expected {
+            eprintln!("mymouse: matching release SendInput sent {sent}/{expected} events");
         }
         true
     }
@@ -1380,8 +1434,14 @@ mod win {
                 }
             }
         }
-        unsafe {
-            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        // SAFETY: fully initialised `INPUT` slice, element-size argument
+        // matches. This is the watchdog's emergency release (F1): a short
+        // count means keys/buttons may stay stuck on the target, so it is
+        // logged loudly instead of ignored (D-15).
+        let expected = inputs.len() as u32;
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent != expected {
+            eprintln!("mymouse: EMERGENCY release SendInput sent {sent}/{expected} events");
         }
         true
     }
@@ -1393,6 +1453,11 @@ mod win {
             .drain(..)
             .collect::<Vec<_>>();
         for hook in hooks {
+            // SAFETY: values were stored from successful `SetWindowsHookExW`
+            // calls in `start_hooks`. The handle may already have been
+            // unhooked (this is the normal stop path; `HookGuard::drop` can
+            // then see the same value) — `UnhookWindowsHookEx` validates the
+            // handle and fails with FALSE instead of dereferencing anything.
             unsafe {
                 let _ = UnhookWindowsHookEx(HHOOK(hook as *mut c_void));
             }

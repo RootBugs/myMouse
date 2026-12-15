@@ -25,7 +25,8 @@
 | D-16 (macOS scaffold writes fake trust entry) | **Fixed (code change only)** — `AppModel.approvePairing()` no longer persists a placeholder `TrustedPeer`; **not compiled here** (no Swift toolchain on this host) — needs `swift build`/`swift test` on a Mac |
 | D-14 (swallowed save/persist/OS-write failures) | **Fixed & verified** — settings RPCs and the F2 emergency-stop notification now report `persisted: <bool>` and log failures; `clipboardUpdate.applied` reflects the real `clipboard::os::write()` result; the two-instance test's `applied == true` assertion (which encoded the bug) corrected to `false` for test mode; 150 backend tests green (2026-12-15) |
 | D-06 (`cargo fmt` red on all 3 crates) | **Fixed & verified** — one mechanical `cargo fmt` pass (19 files); all three `--check` exit **0**; full test suite re-run green (2026-12-15) |
-| D-05, D-07..D-08, D-11..D-13, D-15, D-17..D-18 | **Open** — see §12 for the prioritized plan |
+| D-15 (zero `// SAFETY:` comments, ignored release-path `SendInput` returns) | **Fixed & verified** — all 18 `unsafe` occurrences documented with invariants; the 3 ignored release-path `SendInput` counts now log `sent/expected`; fmt check + backend 150 green (2026-12-15) |
+| D-05, D-07..D-08, D-11..D-13, D-17..D-18 | **Open** — see §12 for the prioritized plan |
 
 ---
 
@@ -304,7 +305,7 @@ mentioned in any doc ([SILENT] gap).
   `os_integration` is disabled, so **no** OS write happens and `applied` is now honestly
   `false`. The assertion (with an explanatory comment) was updated to match reality.
 
-### D-15 — MEDIUM (process) · Zero `// SAFETY:` comments on any `unsafe` block
+### D-15 — MEDIUM (process) · Zero `// SAFETY:` comments on any `unsafe` block — **RESOLVED 2026-12-15**
 
 `grep SAFETY` over all `*.rs` → **0 matches**. `unsafe` exists in `clipboard.rs`
 (`GlobalLock`/`GlobalAlloc`/`slice::from_raw_parts`) and `input.rs` (hook callbacks deref raw
@@ -312,6 +313,27 @@ mentioned in any doc ([SILENT] gap).
 (`clipboard.rs:272-274` is good; the raw derefs at `input.rs:974/1034` and the ignored
 `SendInput` returns at `input.rs:1298/1347/1389` have none). Before any external contribution,
 every `unsafe` block needs a `// SAFETY:` comment stating its invariants.
+
+**Resolution (all 18 `unsafe` occurrences across the three crates — the shared crates have
+none):**
+
+- `clipboard.rs` (3): the two read paths document `GlobalLock` null-check + `GlobalSize`-derived
+  (not content-declared) slice bounds + unlock-on-every-path; `write` documents the
+  alloc→lock→copy-into-sized-buffer→unlock→`SetClipboardData` ownership transfer.
+- `input.rs` hook callbacks (`keyboard_proc`/`mouse_proc`): a function-level contract comment
+  (Windows' `WH_*_LL` guarantee: valid struct pointer under `code == HC_ACTION`, read-only,
+  always `CallNextHookEx`) plus a per-deref comment at each raw `lparam` dereference.
+- `start_hooks`: documents why the message loop must run on that thread, checked
+  `SetWindowsHookExW` results, and guard-based cleanup incl. early returns.
+- `GetSystemMetrics`/`MapVirtualKeyW` (6 sites): pure queries, no pointer arguments.
+- Hook unhook sites (`HookGuard::drop`, `stop_hooks`): handle provenance + why a duplicate
+  unhook (stop path followed by guard drop) fails benignly instead of being UB.
+- **Behaviour change (the audit's second complaint):** the three ignored `SendInput` return
+  values on the *release* paths (modifiers, matching release, watchdog emergency release) now
+  compare against the expected count and log `sent/expected` — a short count means stuck keys,
+  so it is no longer silent. The `inject` path already had this check.
+
+Verified: `cargo fmt --check` exit 0, backend 150 tests green (2026-12-15).
 
 ### D-16 — HIGH (macOS, latent) · Scaffold writes a **fake trust entry** into the real trust store
 
@@ -559,7 +581,8 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
    full suite). Prod dependencies are already at 0 findings.
 9. ~~`docs/testing/FEATURE_VERIFICATION_MATRIX.md` with the three-state model~~ **Done 2026-12-15.**
 10. ~~`docs/security/THREAT_MODEL.md`~~ **Done 2026-12-15.**
-11. D-15: `// SAFETY:` comments on every `unsafe` block.
+11. ~~D-15: `// SAFETY:` comments on every `unsafe` block.~~ **Done 2026-12-15** (all 18
+    occurrences; the three ignored `Release`-path `SendInput` returns now log short counts).
 12. Cargo workspace so one command runs every Rust test.
 
 **P2 — real product gaps (Phase 1–2 of the prompt)**

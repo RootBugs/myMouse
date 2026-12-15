@@ -278,6 +278,13 @@ pub mod os {
     /// the shared clipboard byte policy, so a clipboard owner that omits the
     /// terminator cannot make us read beyond its allocation.
     fn read_unicode_text(hglobal: HGLOBAL) -> Option<ClipboardSnapshot> {
+        // SAFETY: `hglobal` comes from a successful `GetClipboardData` while
+        // the clipboard is open (caller holds it open). `GlobalLock` is
+        // null-checked before use; the slice length is `GlobalSize(hglobal)`
+        // (the allocation size, not attacker-declared content length) and is
+        // additionally capped by `MAX_CLIPBOARD_BYTES`, so a clipboard owner
+        // that omits the NUL terminator cannot make us read past the
+        // allocation. `GlobalUnlock` runs on every path that locked.
         unsafe {
             let ptr = GlobalLock(hglobal) as *const u8;
             if ptr.is_null() {
@@ -306,6 +313,13 @@ pub mod os {
     }
 
     pub fn read() -> Option<ClipboardSnapshot> {
+        // SAFETY: Win32 clipboard protocol — `OpenClipboard` must be paired
+        // with `CloseClipboard`, which runs on every path below (early returns
+        // happen only before the open or through the closure's tail). Handles
+        // from `GetClipboardData` stay valid while we hold the clipboard open.
+        // The PNG path null-checks `GlobalLock` and bounds the slice by
+        // `GlobalSize` before `from_raw_parts`, copies to an owned `Vec`, and
+        // unlocks before encoding.
         unsafe {
             if OpenClipboard(None).is_err() {
                 return None;
@@ -348,6 +362,12 @@ pub mod os {
     }
 
     pub fn write(snapshot: &ClipboardSnapshot) -> bool {
+        // SAFETY: `OpenClipboard`/`EmptyClipboard`/`CloseClipboard` are paired
+        // on all paths. Each branch `GlobalAlloc`s its own buffer, null-checks
+        // `GlobalLock`, copies exactly `len` elements into space sized for
+        // them (`wide.len()*2` bytes / `bytes.len()` bytes), and unlocks
+        // before `SetClipboardData` — per Win32 the system takes ownership of
+        // the handle only on success, and no pointer outlives the lock.
         unsafe {
             if OpenClipboard(None).is_err() {
                 return false;
