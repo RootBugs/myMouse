@@ -1,0 +1,92 @@
+# myMouse — Feature verification matrix
+
+**Date:** 2026-12-15 · **Commit:** `1cf07ca` (branch `bot/integrated`) · **Host:** Windows x64,
+JDK 21, Android SDK (platforms 34/35), Rust 1.100.0, Node 26.12
+
+This matrix is the single place that says, per feature, **what has actually been proven and
+how**. It uses the three-state model required by the project rules — no row may claim more
+than its evidence:
+
+| State | Meaning |
+|---|---|
+| **Implemented** | The code exists and is reachable (no placeholder presented as real). |
+| **Tested (controlled)** | A command was run **on this host** and passed: unit/integration test, build, or the loopback two-instance harness. |
+| **Hardware-verified** | Exercised on **separate physical devices** (two PCs, phone, Mac). |
+| **Not implemented** | The feature does not exist in the tree. |
+
+> **Honest headline: no row in this matrix is Hardware-verified.** Everything labeled
+> *Tested* was proven on **one host**, most of it with **two loopback processes**
+> (the harness in `scripts/smoke-two-instances.ps1` / `tests/clipboard_file_two_instance.rs`).
+> See `docs/audit/INITIAL_AUDIT.md` for the full defect log behind these numbers.
+
+## Evidence commands (all re-run 2026-12-15 at `b8fb6cf`…`1cf07ca`)
+
+| Suite | Command | Result |
+|---|---|---|
+| Backend | `cargo test --manifest-path myMouse/backend/Cargo.toml --locked` | **150 pass** (146 unit + 4 integration) |
+| Protocol | `cargo test --manifest-path myMouse/shared/protocol/Cargo.toml --locked` | **11 pass** |
+| Android bridge (Rust) | `cargo test --manifest-path myMouse/shared/android-bridge/Cargo.toml --locked` | **34 pass** |
+| Desktop (TS/React) | `npm ci && npm run test:ci` | **112 pass** (11 files) |
+| Desktop build | `npm run build` (`tsc --noEmit` + vite + electron tsconfig) | **exit 0** |
+| Android app | `.\gradlew.bat assembleDebug testDebugUnitTest` | **BUILD SUCCESSFUL**, APK ≈ 16.3 MB, **13 JVM tests pass** |
+| Loopback harness | `npm run smoke` (two backend instances, pinned TLS, 127.0.0.1) | **OK** |
+| Installer | `npm run dist` (cargo release + electron-builder NSIS) | **OK** |
+| Lint | `cargo fmt --check` ×3 / `cargo clippy --all-targets` ×3 | **fmt exit 0** (fixed D-06) / **clippy exit 0** (warn-only backlog, audit §7) |
+| Supply chain | `cargo deny … check` ×3 / `npm audit --omit=dev` | **all ok** / **0 production vulnerabilities** |
+
+## Feature matrix
+
+### Core KVM (Windows ↔ Windows)
+
+| Feature | Implemented | Tested (controlled) | Hardware-verified | Evidence / gap |
+|---|---|---|---|---|
+| mDNS discovery (`_mymouse._tcp`) | ✅ | ⚠️ loopback only | ❌ | `discovery.rs` unit tests; **no two-PC discovery run** (D-09-era docs corrected) |
+| Pairing + trust store (code + fingerprint pin) | ✅ | ✅ | ❌ | `pairing.rs`/`trust.rs` unit tests, two-instance pairing in harness |
+| Mutual TLS 1.3 transport, pinned certs, no unpinned fallback | ✅ | ✅ loopback | ❌ | `transport.rs` tests + `clipboard_file_two_instance.rs` over real TLS on 127.0.0.1 |
+| Input injection (mouse/keyboard, `SendInput`) | ✅ | ⚠️ unit-level | ❌ | 150-test suite; **hardware `SendInput` release untested** (README limitation) |
+| Emergency stop (F2) + fail-closed persistence | ✅ | ✅ | ❌ | `persist_input_stopped` tests; D-14 made failures visible (`persisted` flag) |
+| Peer-liveness watchdog (1 Hz heartbeat, 3 s → release + `inputLost`) | ✅ | ✅ unit-tested | ❌ | implemented + unit-tested; **real silent-peer interruption not field-tested** |
+| Clipboard sync (text, size bounds, loop prevention) | ✅ | ✅ loopback | ❌ | `clipboard_file_two_instance.rs`; `applied` now reports the real OS write (D-14) |
+| Clipboard image sync | ⚠️ PNG-only | ❌ | ❌ | CF_DIB read is a no-op (D-13); not integration-tested |
+| File transfer (offer→accept→chunks→SHA-256) | ✅ | ✅ loopback | ❌ | two-instance test incl. failure paths; history is in-memory only, no outgoing cancel RPC (D-18) |
+| Topology adjacency + one-peer edge handoff | ✅ | ✅ unit-tested | ❌ | `layout.rs` tests; **no live cursor crossing on real multi-monitor setup** |
+| Return-to-local re-entry / DPI compensation | ❌ | ❌ | ❌ | not implemented (§12 P2) |
+| Reconnect policy / measured reconnect time | ⚠️ | ❌ | ❌ | heartbeat exists; reconnect time **unmeasured**, no backoff policy |
+
+### Desktop app (Electron)
+
+| Feature | Implemented | Tested (controlled) | Hardware-verified | Evidence / gap |
+|---|---|---|---|---|
+| Control UI (React) | ✅ | ✅ 112 tests | ❌ | vitest suite |
+| JSON-RPC over local IPC + input validation | ✅ | ✅ | ❌ | `ipcValidation` tests; `preload.test.ts` |
+| Settings persistence (clipboard / file transfer) | ✅ | ✅ | ❌ | D-14: responses now carry `persisted`, failures logged |
+| Settings: `auto_reconnect` / `launch_at_start` / `quick_drop_enabled` | ⚠️ dead toggles | — | ❌ | persist but nothing reads them (D-11) — wire or remove |
+| System tray | ❌ | ❌ | ❌ | orphan `TrayMenu.ts` only (D-12) |
+| Drag-and-drop topology editor | ❌ | ❌ | ❌ | layout view renders state, is not an editor |
+
+### Platforms
+
+| Feature | Implemented | Tested (controlled) | Hardware-verified | Evidence / gap |
+|---|---|---|---|---|
+| Android: pinned-TLS bridge + pairing UI | ✅ | ✅ build + 13 JVM tests | ❌ | APK builds; **no emulator/device run**, UniFFI native lib not built |
+| Android: default port | ✅ | ✅ | ❌ | D-10 fixed: 45552 → 24800 (all paths incl. QR fallback) |
+| Android: remote screen / input | ⚠️ scaffold | ❌ | ❌ | placeholder; accessibility service scaffolding only |
+| macOS: app scaffold (Swift) | ⚠️ scaffold | ❌ | ❌ | D-16 fixed (no fake trust write); **no `swift build` here** — no Swift toolchain on this host; CI job informational |
+| macOS: real transport | ❌ | ❌ | ❌ | `Transport.swift` throws |
+| Code signing / notarization | ❌ | ❌ | ❌ | no credentials; builds are unsigned |
+
+### Release engineering
+
+| Feature | Implemented | Tested (controlled) | Hardware-verified | Evidence / gap |
+|---|---|---|---|---|
+| Clean-clone build (no machine-specific config) | ✅ | ✅ | n/a | D-01: fresh `CARGO_TARGET_DIR` + gnu/msvc targets tested; no tracked `.cargo/config.toml` |
+| NSIS installer + artifact validation | ✅ | ✅ | ❌ | `npm run dist` OK; CI validates sizes/paths |
+| CI (7 jobs incl. supply-chain gates) | ✅ | ⚠️ locally-verified commands | n/a | every command in `.github/workflows/ci.yml` was run on this host; **the workflow itself has not executed on GitHub yet** |
+| macOS CI build | ⚠️ present | ❌ | n/a | `continue-on-error` until observed green → then required-once-available |
+
+## Maintenance rule
+
+Update this file in the **same commit** that changes a row's state, and never upgrade a row
+without new evidence (a passing command here, or a field test on real hardware). When a row
+becomes Hardware-verified, record the date, the devices, and the exact steps in the Evidence
+column — that is the only way a row may move to the third state.

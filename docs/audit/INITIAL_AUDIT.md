@@ -410,10 +410,10 @@ crates.
 4. **Topology drag-and-drop editor** (UI renders persisted topology only).
 5. **System tray**, **Quick Drop**, **transfer history**, **connection diagnostics**,
    **permission guidance** screens.
-6. **License, contributing guide, security policy, code of conduct, changelog, issue/PR
-   templates, CI.**
-7. **Protocol fuzzing** and a formal **threat model document** (`docs/security/THREAT_MODEL.md`
-   does not exist; security prose is scattered across three documents).
+6. **Contributing guide, code of conduct, changelog, issue/PR templates.** (License,
+   `SECURITY.md` and CI were added 2026-12-15 — see the remediation table.)
+7. **Protocol fuzzing.** A formal **threat model document** now exists
+   (`docs/security/THREAT_MODEL.md`, added 2026-12-15); fuzzing is still missing.
 8. **Cross-language protocol compatibility suite** (Rust ↔ Kotlin ↔ Swift): Rust↔Kotlin has
    golden vectors; **Swift has no codec at all**.
 9. **macOS build/test**, **Android instrumented tests**, **physical two-PC testing**.
@@ -435,8 +435,9 @@ crates.
 - `unsafe` confined to the Windows hook/injection FFI path with poison-safe callbacks.
 
 **Gaps (must be tracked):**
-- No threat model document → §5 of the prompt is unmet.
-- No dependency vulnerability scan, no license audit (blocked on there being no license).
+- ~~No threat model document~~ → **added 2026-12-15**: `docs/security/THREAT_MODEL.md`.
+- ~~No dependency vulnerability scan, no license audit~~ → **added 2026-12-15**: `deny.toml` +
+  CI gates (cargo-deny ×3, npm production-license gate); results in D-19.
 - No replay protection.
 - `trust.save` failures are propagated (fixed), but there is still **no fsync/atomic-rename
   audit** recorded for `trust.json` itself — verify before claiming durability.
@@ -556,8 +557,8 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
 8b. **D-19 follow-up:** upgrade devDependencies to clear the remaining 22 `npm audit` findings
    (major bumps of electron-builder/vite/vitest tooling — no `--force`; each bump re-runs the
    full suite). Prod dependencies are already at 0 findings.
-9. `docs/testing/FEATURE_VERIFICATION_MATRIX.md` with the three-state model.
-10. `docs/security/THREAT_MODEL.md`.
+9. ~~`docs/testing/FEATURE_VERIFICATION_MATRIX.md` with the three-state model~~ **Done 2026-12-15.**
+10. ~~`docs/security/THREAT_MODEL.md`~~ **Done 2026-12-15.**
 11. D-15: `// SAFETY:` comments on every `unsafe` block.
 12. Cargo workspace so one command runs every Rust test.
 
