@@ -34,6 +34,14 @@ Entries reference commits by their short hash so every line can be verified with
 
 ### Security
 
+- Dev-toolchain major bumps cleared 14 of 22 `npm audit` findings (22 → 8
+  moderate, **0 high, 0 critical**): electron-builder 24→26.18.1, vitest
+  2→5.1.2, vite 5→8.4.3, @vitejs/plugin-react 4→6.3.1, plus scoped
+  `overrides` (@electron/asar →4.3.4, tar →8, minimatch →11). The 8
+  remaining share one root cause (`glob@7` in the never-executed
+  Squirrel.Windows packaging path — documented acceptance in
+  `docs/KNOWN_LIMITATIONS.md` §4); `npm audit --omit=dev` stays 0
+  (`95e5e7f`).
 - Cleared Rust advisory/yanked-dependency findings and one npm critical
   advisory; production npm dependencies remain at 0 known vulnerabilities
   (D-19) (`7090e21`).

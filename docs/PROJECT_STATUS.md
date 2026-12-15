@@ -43,6 +43,7 @@ All on branch `bot/integrated`, each verified before commit:
 | `ee9f8d9` | **D-07**: benchmark re-run at HEAD — fresh dated numbers, real log paths, honest reconnect disclaimer kept |
 | `c7ee32f` | **D-08**: superseded-status banners on the last 5 dated superpowers records (10/10 tree-wide verified) |
 | `eafb66b` | **Open-source community files (Stream 5)**: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md` (19/19 hashes verified), `.github` issue+PR templates, `THIRD-PARTY-NOTICES.md`; `license: Apache-2.0` added to `package.json`; README documentation index + Node 26 prerequisite |
+| `95e5e7f` | **P1 8b / D-19 (npm)**: dev-toolchain majors (electron-builder 26.18.1, vitest 5.1.2, vite 8.4.3, plugin-react 6.3.1) + scoped overrides — audit findings 22 → 8 moderate (0 high/critical; 1 root cause documented in KNOWN_LIMITATIONS §4); prod 0; full suite + NSIS dist + verify + smoke re-verified |
 
 ## Next up (plan: `docs/audit/INITIAL_AUDIT.md` §12)
 
