@@ -1,0 +1,72 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+There are **no releases yet** — the project is unreleased (`0.1.0`, main
+development branch; see [`SECURITY.md`](SECURITY.md) "Supported versions"), so
+only one section exists.
+
+**Scope of this file:** entries below are taken from `git log --oneline -20`
+(read 2026-12-15) and the commit ledger in
+[`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md). History older than the
+commits listed here predates the changelog and will be reconciled at the first
+release **[TODO: reconcile older history before tagging a first release]**.
+Entries reference commits by their short hash so every line can be verified with
+`git show <hash>`.
+
+## [Unreleased]
+
+### Added
+
+- Required status documentation set: architecture, roadmap, known
+  limitations, project status (`d271c47`).
+- Feature verification matrix (per-feature three-state evidence) and threat
+  model (`ce433a6`).
+- Apache-2.0 `LICENSE`, security policy `SECURITY.md`, and license-decision
+  ADR-0001 (D-04) (`c4297eb`).
+- Phase 0 initial audit with reproduced evidence and defect log D-01…D-18
+  (`e5767a1`).
+- GitHub Actions CI workflow (7 jobs) plus `cargo deny` supply-chain gates
+  and `license` fields in all three Cargo manifests (D-04/D-19) (`1cf07ca`).
+
+### Security
+
+- Cleared Rust advisory/yanked-dependency findings and one npm critical
+  advisory; production npm dependencies remain at 0 known vulnerabilities
+  (D-19) (`7090e21`).
+- Emergency-stop load is fail-closed, device revocation persists the stop
+  flag, `connectPeer` requires a verified 64-hex fingerprint, and trust-save
+  errors are propagated instead of swallowed (`f1776c0`).
+
+### Fixed
+
+- Build determinism: `rustls` without `aws-lc` (ring-only) and removal of a
+  tracked machine-specific `.cargo/config.toml`; clean-clone build verified
+  (D-01) (`4f8c59c`).
+- Swallowed persistence and OS-write failures now surfaced to the UI
+  (`persisted` / `applied` flags) on security-relevant paths (D-14)
+  (`66be0a4`).
+- macOS scaffold `approvePairing` no longer writes a fake trust entry into
+  the real trust store (D-16, code change only — not compiled on this host)
+  (`d8b9a00`).
+- Android default pairing port aligned `45552` → `24800` across all paths
+  (D-10) (`60fb013`).
+- Bounded peer writes so a stalled socket cannot hang the writer (`b8fb6cf`).
+- Backend input/liveness hardening: injected input serialized against
+  `SendInput`, poison-safe hook callbacks, awaited peer disconnect, silent-
+  peer read timeout (`7eaaabf`).
+- Electron main process: prevent EPIPE crash, cap respawn loop, guard stale
+  child events, graceful shutdown (`7c982fe`).
+- Release-path `SendInput` short counts are logged instead of ignored, and
+  every `unsafe` site carries a `// SAFETY:` comment (D-15) (`b709682`).
+
+### Changed
+
+- One mechanical `cargo fmt` pass; `cargo fmt --check` is green on all three
+  crates (D-06) (`0560a3b`).
+- Documentation consolidated into a single repo-root `docs/` tree and false
+  build claims corrected (D-02, D-03, D-08, D-09) (`98587b0`).
+- Gradle wrapper script marked executable in git (`b0cd16a`, `1a19d76`).

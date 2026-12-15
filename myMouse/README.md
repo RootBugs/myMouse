@@ -4,6 +4,27 @@ myMouse is a local-first software KVM app: share one keyboard and mouse across
 nearby computers, with its own protocol, trust store, and interface. It is a
 from-scratch alternative, not a wrapper around any installed application.
 
+## Documentation
+
+Repository-level documentation lives in [`../docs/`](../docs/). Start here:
+
+- [`../docs/PROJECT_STATUS.md`](../docs/PROJECT_STATUS.md) — honest status
+  summary and commit ledger.
+- [`../docs/KNOWN_LIMITATIONS.md`](../docs/KNOWN_LIMITATIONS.md) — what the
+  product does **not** do.
+- [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — system design and
+  build/verification entry points.
+- [`../docs/IMPLEMENTATION_ROADMAP.md`](../docs/IMPLEMENTATION_ROADMAP.md) —
+  milestone plan (M0–M4).
+- [`../docs/testing/FEATURE_VERIFICATION_MATRIX.md`](../docs/testing/FEATURE_VERIFICATION_MATRIX.md) —
+  per-feature three-state evidence (Implemented / Tested / Hardware-verified).
+- [`../docs/security/THREAT_MODEL.md`](../docs/security/THREAT_MODEL.md) —
+  security assumptions and gaps.
+- [`../docs/audit/INITIAL_AUDIT.md`](../docs/audit/INITIAL_AUDIT.md) — defect
+  log and remediation plan.
+
+Contribution guide: [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
+
 **Runtime-verified scope: Windows host ↔ Windows target, driven by the
 two-instance pinned-TLS harness on this host.** Clipboard updates, small file
 transfers, and a synthetic cursor crossing travel between two real backend
@@ -87,7 +108,8 @@ is provided.
 ## Prerequisites
 
 - Windows 10/11 x64.
-- Node.js 20+ and npm.
+- Node.js 26+ and npm (the version CI and the verification host use — see
+  [`../CONTRIBUTING.md`](../CONTRIBUTING.md)).
 - Rust toolchain (stable) if building from source.
 - For packaging: electron-builder downloads its Windows tooling on first use.
 

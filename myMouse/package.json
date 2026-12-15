@@ -2,6 +2,7 @@
   "name": "mymouse",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "myMouse - a local-first software KVM alternative",
   "main": "dist-electron/main.js",
   "scripts": {
