@@ -37,7 +37,8 @@ evidence), `docs/security/THREAT_MODEL.md` (security gaps), `docs/audit/INITIAL_
 | Topology drag-and-drop editor (view is read-only) | Not implemented | audit §4 |
 | System tray | Not implemented (orphan `TrayMenu.ts` removed 2026-12-17) | D-12 resolved; feature = P2-15 |
 | Transfer history UI; cancel of an *outgoing* transfer | Not implemented | D-18 |
-| Clipboard **image** sync | PNG-only; CF_DIB read is a no-op | D-13 |
+| Clipboard **image** sync | Read path fixed 2026-12-17 (CF_DIB → PNG via `dib_to_png`, synthetic tests only); **but no local clipboard watcher — local→remote sync never fires on its own (D-20)**; paletted (1/4/8 bpp) DIBs still rejected by name | D-13 resolved / D-20 open |
+| Local→remote clipboard sync (text too) | Not implemented end to end — only the manual "Send clipboard" button pushes; `clipboardRead` RPC has no caller | D-20 |
 | `cursor_scoped` clipboard mode | Not implemented — option removed from UI; backend normalizes to global with a warning (no silent no-op) | D-17 resolved |
 | Settings `auto_reconnect` | No checkbox in UI (reconnect policy is P2-17); field kept in the schema for `settings.json` compatibility | D-11 resolved |
 | Settings `launch_at_start` / `quick_drop_enabled` | Wired: persisted via `setGeneralSettings`, drop zone gated, OS start-up entry applied + read back | D-11 resolved (unit-tested; not verified on real hardware) |

@@ -46,8 +46,9 @@ than its evidence:
 | Input injection (mouse/keyboard, `SendInput`) | ✅ | ⚠️ unit-level | ❌ | 150-test suite; **hardware `SendInput` release untested** (README limitation) |
 | Emergency stop (F2) + fail-closed persistence | ✅ | ✅ | ❌ | `persist_input_stopped` tests; D-14 made failures visible (`persisted` flag) |
 | Peer-liveness watchdog (1 Hz heartbeat, 3 s → release + `inputLost`) | ✅ | ✅ unit-tested | ❌ | implemented + unit-tested; **real silent-peer interruption not field-tested** |
-| Clipboard sync (text, size bounds, loop prevention) | ✅ | ✅ loopback | ❌ | `clipboard_file_two_instance.rs`; `applied` now reports the real OS write (D-14) |
-| Clipboard image sync | ⚠️ PNG-only | ❌ | ❌ | CF_DIB read is a no-op (D-13); not integration-tested |
+| Clipboard sync (text, size bounds, loop prevention) | ✅ | ✅ loopback | ❌ | `clipboard_file_two_instance.rs`; `applied` now reports the real OS write (D-14); **push is manual-button only — no watcher (D-20)** |
+| Clipboard image sync | ✅ read path (text/PNG/CF_DIB → PNG) | ⚠️ synthetic DIB bytes only | ❌ | D-13: `dib_to_png` + 5 unit tests (24-bit bottom-up, 32-bit top-down, V4 alpha, 5:5:5/5:6:5, named rejections); **no real-clipboard test, no watcher (D-20)** |
+| Local→remote clipboard watcher | ❌ | ❌ | ❌ | D-20: `clipboardRead` RPC has zero callers; no `AddClipboardFormatListener`/poll anywhere — only the manual "Send clipboard" button (text) |
 | File transfer (offer→accept→chunks→SHA-256) | ✅ | ✅ loopback | ❌ | two-instance test incl. failure paths; history is in-memory only, no outgoing cancel RPC (D-18) |
 | Topology adjacency + one-peer edge handoff | ✅ | ✅ unit-tested | ❌ | `layout.rs` tests; **no live cursor crossing on real multi-monitor setup** |
 | Return-to-local re-entry / DPI compensation | ❌ | ❌ | ❌ | not implemented (§12 P2) |

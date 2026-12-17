@@ -326,6 +326,30 @@ Windows applications put **CF_DIB** (not PNG) on the clipboard, so an image copi
 Paint/Photos silently does not sync while `ClipboardKind::Image` support is advertised. Not
 mentioned in any doc ([SILENT] gap).
 
+**RESOLVED 2026-12-17** (code change + one new dependency):
+
+- New pure function `dib_to_png()` in `backend/src/clipboard.rs` converts a `CF_DIB` buffer to
+  PNG bytes: `BITMAPINFOHEADER`/V4/V5 headers, 16/24/32 bpp, `BI_RGB` + `BI_BITFIELDS`
+  (masks from the V4/V5 header or the 12 bytes after a 40-byte header), top-down and
+  bottom-up rows, real 32-bit alpha when a mask is declared, 5:5:5/5:6:5 scaling. Every
+  unsupported variant (paletted 1/4/8 bpp, OS/2 core header, compressed DIBs, wrong planes,
+  truncated pixel data, oversized input/output) is rejected **with a message naming it** and
+  logged on the read path — never a silent drop. Input and output are both capped at the
+  existing `MAX_CLIPBOARD_IMAGE_BYTES` (640 KB), the same bound the wire enforces.
+- `os::read()` now falls back to `CF_DIB` after the text and PNG-format checks.
+- **New dependency:** `png = "0.18.1"` (the backend had no PNG encoder — images were only
+  ever copied, never encoded). Passed `cargo-deny` ×3 (advisories/licenses/bans/sources ok).
+- **Honest scope:** tested with **synthetic DIB byte buffers only** (5 new unit tests, no
+  real clipboard or GUI session involved); the Win32 read path itself was not exercised on
+  real hardware in this change. The pre-existing 1 MB cap on the PNG-format path is untouched
+  and still inconsistent with the 640 KB wire bound (recorded in `KNOWN_LIMITATIONS`).
+
+Evidence: backend **152 unit + 4 integration tests, 0 failed**; `cargo fmt --check` ×3 exit 0;
+`cargo-deny` ×3 all ok; smoke, NSIS dist and `installer/verify.ps1` exit 0.
+
+**Related gap found while verifying (new finding D-20):** the fix above completes the
+*read* path, but grep shows **nothing ever calls it** — see D-20.
+
 ### D-14 — MEDIUM · Persistence / OS-write failures swallowed on security-relevant paths
 
 | Site | Pattern | Consequence |
@@ -466,6 +490,29 @@ gates were stood up for CI. All evidence below is from commands run on this host
 (cargo-deny ×3, npm copyleft-license blocklist), plus `license = "Apache-2.0"` on all three
 crates.
 
+### D-20 — HIGH · Clipboard sync has no local watcher — nothing ever reads the local clipboard on its own (found while verifying D-13, 2026-12-17)
+
+Not present as a finding in the original draft — surfaced while wiring `CF_DIB`:
+
+- The backend exposes a `clipboardRead` RPC (`main.rs:1040`) that returns
+  `clipboard::os::read()` — but `grep -r clipboardRead` over `electron/` and `src/` returns
+  **zero callers**. The preload API does not even expose it.
+- No clipboard-change detection exists anywhere: `grep AddClipboardFormatListener`,
+  `WM_CLIPBOARDUPDATE`, `GetClipboardSequenceNumber`, `clipboardWatcher`, `watchClipboard`
+  over the whole tree → **0 matches**. Nothing polls `os::read()` either (the only call site
+  is the uncalled RPC).
+- The only local→remote clipboard push in the product is the Dashboard's explicit
+  "Send clipboard" button (`sendClipboard`, text only — `App.test.tsx:67`).
+
+**Consequence:** remote→local works (incoming `ClipboardUpdate` → `clipboard::os::write`),
+and the protocol/loopback tests exercise it, but **local→remote sync — the main advertised
+direction — is not implemented end to end**: copying something on PC A never reaches PC B
+unless the user clicks the button. With D-13 fixed, the *read* path (text, PNG, CF_DIB) is
+complete but still unreachable. Documented in `KNOWN_LIMITATIONS` and the verification
+matrix; the fix (a clipboard watcher — `AddClipboardFormatListener` + a hidden message
+window, or a bounded poll of `GetClipboardSequenceNumber`) is tracked as a follow-up, not
+silently omitted.
+
 ---
 
 ## 4. Partially implemented
@@ -473,7 +520,7 @@ crates.
 | Feature | What works | What doesn't |
 |---|---|---|
 | Topology / cursor crossing | adjacency model, validated `setLayout`, `cross_from_index`, one-peer handoff (unit-tested) | **return-to-local re-entry not implemented**; **no DPI compensation** (proportional scaling only); no drag-and-drop editor |
-| Clipboard | text sync, loop prevention, size bounds, per-device caps | **image path not integration-tested**; no per-device UI controls beyond settings |
+| Clipboard | text sync, loop prevention, size bounds, per-device caps | **image read fixed (D-13: `dib_to_png`, synthetic tests only)** but **no local watcher (D-20)** — local→remote never fires without the manual button; image path not integration-tested on a real clipboard |
 | File transfer | offer→accept→chunks→complete, SHA-256, cancel, `.part` cleanup, 16-incoming cap | no transfer **history**, no configurable **download dir UI**, no drag-drop Quick Drop |
 | Reconnect / liveness | 1 Hz `Status` heartbeat, 3 s silence → one-shot release + `inputLost`, watchdog never writes `input_gate` | **reconnect time unmeasured** (test mode has no auto-reconnect); no backoff policy documented |
 | Peer connection lifecycle | generation binding, `ConnectionClosed` ordering, shutdown cleanup, read **and** write timeouts (15 s) | no keepalive *probe* — relies on the peer's own heartbeat |
@@ -678,7 +725,10 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
     orphan `TrayMenu.ts` deleted; cursor-scoped removed from UI + backend normalizes to
     global with a warning). **D-18 still open** — transfer history persist + outgoing
     cancel RPC.
-19. D-13: CF_DIB image read (or document PNG-only image sync in `limitations.md`).
+19. ~~D-13: CF_DIB image read (or document PNG-only image sync in `limitations.md`).~~
+    **Done 2026-12-17** — `dib_to_png()` + `CF_DIB` fallback in `os::read()`, `png` crate
+    added, 5 synthetic-buffer tests; see D-13 for honest scope. **New: D-20** — a clipboard
+    watcher so local→remote sync actually fires (the read path has no caller).
 
 **P3 — platforms**
 20. Android: fix D-10, emulator/device test, UniFFI or documented native-bridge decision,
