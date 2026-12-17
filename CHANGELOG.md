@@ -79,6 +79,15 @@ Entries reference commits by their short hash so every line can be verified with
   deleted, and cursor-scoped clipboard requests are normalized to global with a
   warning instead of persisting a no-op. Fresh-install settings defaults now
   match the serde field defaults (`AppSettings::default`).
+- Copied images now sync from the clipboard: `CF_DIB` buffers (what Paint,
+  Photos and browsers actually put on the clipboard) are converted to PNG by
+  the new `dib_to_png()` — headers 40/108/124, 16/24/32 bpp, BI_RGB and
+  BI_BITFIELDS, top-down/bottom-up, declared alpha — and unsupported variants
+  are rejected by name instead of dropped silently (D-13) (`3e57f9b`).
+  New dependency `png` (the backend had no encoder). Tested with synthetic DIB
+  bytes only, not on a real clipboard. While verifying, a further gap was
+  found and documented: **no clipboard watcher exists**, so local→remote sync
+  still only fires from the manual Send button (D-20, open).
 
 ### Changed
 
