@@ -107,6 +107,7 @@ declare global {
       listTransfers: () => Promise<{ ok: boolean; transfers: TransferRecord[] }>;
       acceptTransfer: (transferId: string) => Promise<{ ok: boolean; error?: string }>;
       rejectTransfer: (transferId: string, reason?: string) => Promise<{ ok: boolean; error?: string }>;
+      cancelTransfer: (transferId: string, reason?: string) => Promise<{ ok: boolean; peerNotified?: boolean; sendError?: string; error?: string }>;
       offerFile: (path: string, peerDeviceId?: string) => Promise<{ ok: boolean; offer?: unknown; error?: string }>;
       sendClipboard: (text: string) => Promise<{ ok: boolean; error?: string }>;
       connectPeer: (address: string, peerDeviceId: string, fingerprint: string, verified?: boolean) => Promise<{ ok: boolean; error?: string }>;

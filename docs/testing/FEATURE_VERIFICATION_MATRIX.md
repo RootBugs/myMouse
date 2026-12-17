@@ -49,7 +49,8 @@ than its evidence:
 | Clipboard sync (text, size bounds, loop prevention) | ✅ | ✅ loopback | ❌ | `clipboard_file_two_instance.rs`; `applied` now reports the real OS write (D-14); **push is manual-button only — no watcher (D-20)** |
 | Clipboard image sync | ✅ read path (text/PNG/CF_DIB → PNG) | ⚠️ synthetic DIB bytes only | ❌ | D-13: `dib_to_png` + 5 unit tests (24-bit bottom-up, 32-bit top-down, V4 alpha, 5:5:5/5:6:5, named rejections); **no real-clipboard test, no watcher (D-20)** |
 | Local→remote clipboard watcher | ❌ | ❌ | ❌ | D-20: `clipboardRead` RPC has zero callers; no `AddClipboardFormatListener`/poll anywhere — only the manual "Send clipboard" button (text) |
-| File transfer (offer→accept→chunks→SHA-256) | ✅ | ✅ loopback | ❌ | two-instance test incl. failure paths; history is in-memory only, no outgoing cancel RPC (D-18) |
+| File transfer (offer→accept→chunks→SHA-256) | ✅ | ✅ loopback | ❌ | two-instance test incl. failure paths |
+| Transfer history persist + outgoing cancel (D-18) | ✅ | ✅ unit + RPC-level | ❌ | history in `transfer_history.json` (restart test, corrupt-file test); `cancelTransfer` routing test pins the message to the transfer's peer; vitest 131 covers the button + honesty flags — **no two-instance cancel run** |
 | Topology adjacency + one-peer edge handoff | ✅ | ✅ unit-tested | ❌ | `layout.rs` tests; **no live cursor crossing on real multi-monitor setup** |
 | Return-to-local re-entry / DPI compensation | ❌ | ❌ | ❌ | not implemented (§12 P2) |
 | Reconnect policy / measured reconnect time | ⚠️ | ❌ | ❌ | heartbeat exists; reconnect time **unmeasured**, no backoff policy |
@@ -58,8 +59,8 @@ than its evidence:
 
 | Feature | Implemented | Tested (controlled) | Hardware-verified | Evidence / gap |
 |---|---|---|---|---|
-| Control UI (React) | ✅ | ✅ 126 tests | ❌ | vitest suite |
-| JSON-RPC over local IPC + input validation | ✅ | ✅ | ❌ | `ipcValidation` tests; `preload.test.ts` |
+| Control UI (React) | ✅ | ✅ 131 tests | ❌ | vitest suite |
+| JSON-RPC over local IPC + input validation | ✅ | ✅ | ❌ | `ipcValidation` tests; `preload.test.ts` (131 vitest total after D-18) |
 | Settings persistence (clipboard / file transfer) | ✅ | ✅ | ❌ | D-14: responses now carry `persisted`, failures logged |
 | Settings: `launch_at_start` / `quick_drop_enabled` | ✅ | ✅ unit-tested | ❌ | D-11: `setGeneralSettings` RPC persists; drop zone gated; OS start-up entry applied in main + read back (`launch_at_start_applied`) — synthetic/unit only, not on real hardware |
 | Settings: `auto_reconnect` | ❌ | ❌ | ❌ | D-11: checkbox removed (reconnect = P2-17); field kept for schema compat |

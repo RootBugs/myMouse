@@ -153,6 +153,9 @@ pub struct FileTransferManager {
     incoming: HashMap<TransferId, IncomingTransfer>,
     outgoing: HashMap<TransferId, OutgoingTransfer>,
     history: Vec<TransferRecord>,
+    /// D-18: on-disk history file (next to `settings.json`). `None` = memory
+    /// only (tests that do not opt in).
+    history_path: Option<PathBuf>,
 }
 
 /// Compare a replayed chunk with the bytes already persisted in the `.part`
@@ -177,6 +180,67 @@ impl FileTransferManager {
             incoming: HashMap::new(),
             outgoing: HashMap::new(),
             history: Vec::new(),
+            history_path: None,
+        }
+    }
+
+    /// D-18: attach the on-disk history file and load records from a previous
+    /// run. A record that was still in flight when the last process exited is
+    /// marked `Failed` ("interrupted by restart") — after a restart its bytes
+    /// and peer connection are gone, so presenting it as still `Accepted`
+    /// would lie. A corrupt or unreadable file is logged by name and starts
+    /// fresh rather than blocking startup ([SILENT]-gap fix: never swallowed).
+    pub fn set_history_path(&mut self, path: PathBuf) {
+        match std::fs::read_to_string(&path) {
+            Ok(raw) => match serde_json::from_str::<Vec<TransferRecord>>(&raw) {
+                Ok(mut loaded) => {
+                    for record in &mut loaded {
+                        if matches!(
+                            record.state,
+                            TransferState::Offered
+                                | TransferState::Accepted
+                                | TransferState::InProgress
+                        ) {
+                            record.state = TransferState::Failed;
+                            record.message = Some("interrupted by restart".to_string());
+                        }
+                    }
+                    if loaded.len() > 200 {
+                        let drain = loaded.len() - 200;
+                        loaded.drain(0..drain);
+                    }
+                    self.history = loaded;
+                }
+                Err(error) => {
+                    eprintln!("mymouse: transfer history file ignored (parse error): {error}");
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!("mymouse: transfer history file unreadable: {error}"),
+        }
+        self.history_path = Some(path);
+    }
+
+    /// Write the history out (state transitions only — see `push_history`).
+    /// Failures are logged, never silently dropped (D-14 policy): the transfer
+    /// itself must keep working even if the disk does not.
+    fn persist_history(&self) {
+        let Some(path) = &self.history_path else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                eprintln!("mymouse: transfer history not persisted (mkdir): {error}");
+                return;
+            }
+        }
+        match serde_json::to_string(&self.history) {
+            Ok(json) => {
+                if let Err(error) = std::fs::write(path, json) {
+                    eprintln!("mymouse: transfer history not persisted: {error}");
+                }
+            }
+            Err(error) => eprintln!("mymouse: transfer history not serialized: {error}"),
         }
     }
 
@@ -205,11 +269,17 @@ impl FileTransferManager {
     }
 
     fn push_history(&mut self, record: TransferRecord) {
+        // Persist only when the transfer's *state* changed (or it is new):
+        // per-chunk progress updates would otherwise rewrite the file for
+        // every frame of a large transfer, and progress is irrelevant after a
+        // restart anyway (in-flight records load as Failed).
+        let mut state_changed = true;
         if let Some(existing) = self
             .history
             .iter_mut()
             .find(|r| r.transfer_id == record.transfer_id)
         {
+            state_changed = existing.state != record.state;
             *existing = record;
         } else {
             self.history.push(record);
@@ -217,6 +287,9 @@ impl FileTransferManager {
         if self.history.len() > 200 {
             let drain = self.history.len() - 200;
             self.history.drain(0..drain);
+        }
+        if state_changed {
+            self.persist_history();
         }
     }
 
@@ -748,27 +821,47 @@ impl FileTransferManager {
         None
     }
 
+    /// D-18: cancel an active transfer (either direction) and build the wire
+    /// message that tells the peer. Returns `None` when the id is unknown or
+    /// the transfer already reached a terminal state — never re-cancels.
+    /// The peer-received path (`handle_cancel`) reuses the same state
+    /// transition and drops the outbound message: the peer that sent the
+    /// cancel already knows.
+    pub fn cancel(
+        &mut self,
+        transfer_id: &str,
+        reason: Option<String>,
+    ) -> Option<(TransferRecord, Vec<Message>)> {
+        let message = Message::FileTransferCancel {
+            transfer_id: transfer_id.to_string(),
+            reason: reason.clone(),
+        };
+        let record = if let Some(mut incoming) = self.incoming.remove(transfer_id) {
+            // An accepted incoming transfer owns a `.part` file — remove it so
+            // a cancelled receive leaves nothing behind.
+            let _ = fs::remove_file(&incoming.part_path);
+            incoming.record.state = TransferState::Cancelled;
+            incoming.record.message = reason;
+            incoming.record.updated_at_ms = now_ms();
+            incoming.record
+        } else {
+            let mut outgoing = self.outgoing.remove(transfer_id)?;
+            outgoing.record.state = TransferState::Cancelled;
+            outgoing.record.message = reason;
+            outgoing.record.updated_at_ms = now_ms();
+            outgoing.record
+        };
+        self.push_history(record.clone());
+        Some((record, vec![message]))
+    }
+
     pub fn handle_cancel(
         &mut self,
         transfer_id: &str,
         reason: Option<String>,
     ) -> Option<TransferRecord> {
-        if let Some(mut incoming) = self.incoming.remove(transfer_id) {
-            let _ = fs::remove_file(&incoming.part_path);
-            incoming.record.state = TransferState::Cancelled;
-            incoming.record.message = reason;
-            incoming.record.updated_at_ms = now_ms();
-            self.push_history(incoming.record.clone());
-            return Some(incoming.record);
-        }
-        if let Some(mut outgoing) = self.outgoing.remove(transfer_id) {
-            outgoing.record.state = TransferState::Cancelled;
-            outgoing.record.message = reason;
-            outgoing.record.updated_at_ms = now_ms();
-            self.push_history(outgoing.record.clone());
-            return Some(outgoing.record);
-        }
-        None
+        self.cancel(transfer_id, reason)
+            .map(|(record, _messages)| record)
     }
 
     /// Record a terminal failure in history. Active transfers are removed so a
@@ -1580,5 +1673,131 @@ mod tests {
                 "duplicate accept must not re-emit earlier chunks, saw offset {offset}"
             );
         }
+    }
+
+    // ===================== D-18: outgoing cancel + history persist =====================
+
+    fn manager_with_save_dir(dir: &Path) -> FileTransferManager {
+        FileTransferManager::new(
+            "pc-a",
+            FileTransferSettings {
+                auto_accept: false,
+                save_dir: dir.to_string_lossy().to_string(),
+                max_transfer_bytes: 1024 * 1024,
+            },
+        )
+    }
+
+    fn source_file(dir: &Path) -> PathBuf {
+        let src = dir.join("src.bin");
+        std::fs::write(&src, b"hello d18").unwrap();
+        src
+    }
+
+    #[test]
+    fn cancel_outgoing_marks_history_and_returns_the_peer_message() {
+        let dir = tempdir().unwrap();
+        let mut mgr = manager_with_save_dir(dir.path());
+        let (offer, _) = mgr.create_offer(&source_file(dir.path()), "pc-b").unwrap();
+
+        let (record, messages) = mgr
+            .cancel(&offer.transfer_id, Some("cancelled by user".into()))
+            .expect("an active outgoing transfer must be cancellable");
+
+        assert_eq!(record.state, TransferState::Cancelled);
+        assert_eq!(record.direction, TransferDirection::Outgoing);
+        assert_eq!(record.message.as_deref(), Some("cancelled by user"));
+        assert_eq!(messages.len(), 1);
+        assert!(
+            matches!(
+                &messages[0],
+                Message::FileTransferCancel { transfer_id, reason }
+                    if transfer_id == &offer.transfer_id && reason.as_deref() == Some("cancelled by user")
+            ),
+            "the peer must be told with the same id and reason, got {:?}",
+            messages[0]
+        );
+        let stored = mgr
+            .history()
+            .iter()
+            .find(|r| r.transfer_id == offer.transfer_id)
+            .expect("cancelled transfer stays in history");
+        assert_eq!(stored.state, TransferState::Cancelled);
+
+        // Terminal: a second cancel must be a no-op, never double-report.
+        assert!(
+            mgr.cancel(&offer.transfer_id, None).is_none(),
+            "an already-cancelled transfer must not be cancellable again"
+        );
+    }
+
+    #[test]
+    fn history_survives_restart_and_in_flight_records_load_as_failed() {
+        let dir = tempdir().unwrap();
+        let history_path = dir.path().join("transfer_history.json");
+
+        // Run 1: one cancelled (terminal) transfer and one still offered.
+        let mut mgr1 = manager_with_save_dir(dir.path());
+        mgr1.set_history_path(history_path.clone());
+        let (terminal, _) = mgr1.create_offer(&source_file(dir.path()), "pc-b").unwrap();
+        mgr1.cancel(&terminal.transfer_id, None).unwrap();
+        let src2 = dir.path().join("src2.bin");
+        std::fs::write(&src2, b"second").unwrap();
+        let (in_flight, _) = mgr1.create_offer(&src2, "pc-b").unwrap();
+        drop(mgr1);
+        assert!(
+            history_path.is_file(),
+            "the state transition must have been persisted to disk"
+        );
+
+        // Run 2: a fresh manager (same as a process restart) reloads both.
+        let mut mgr2 = manager_with_save_dir(dir.path());
+        mgr2.set_history_path(history_path);
+
+        let terminal_record = mgr2
+            .history()
+            .iter()
+            .find(|r| r.transfer_id == terminal.transfer_id)
+            .expect("terminal record must survive the restart");
+        assert_eq!(
+            terminal_record.state,
+            TransferState::Cancelled,
+            "terminal states load unchanged"
+        );
+
+        let stale = mgr2
+            .history()
+            .iter()
+            .find(|r| r.transfer_id == in_flight.transfer_id)
+            .expect("in-flight record must survive the restart");
+        assert_eq!(
+            stale.state,
+            TransferState::Failed,
+            "an offer whose pump died with the process must not load as still active"
+        );
+        assert_eq!(stale.message.as_deref(), Some("interrupted by restart"));
+    }
+
+    #[test]
+    fn corrupt_history_file_starts_empty_without_panicking() {
+        let dir = tempdir().unwrap();
+        let history_path = dir.path().join("transfer_history.json");
+        std::fs::write(&history_path, b"{not json at all").unwrap();
+
+        let mut mgr = manager_with_save_dir(dir.path());
+        mgr.set_history_path(history_path.clone());
+
+        assert!(
+            mgr.history().is_empty(),
+            "a corrupt file must not poison memory with partial records"
+        );
+        // The path stays attached, so the next transition rewrites it cleanly.
+        let (offer, _) = mgr.create_offer(&source_file(dir.path()), "pc-b").unwrap();
+        mgr.cancel(&offer.transfer_id, None).unwrap();
+        let rewritten = std::fs::read_to_string(&history_path).unwrap();
+        assert!(
+            rewritten.contains(&offer.transfer_id),
+            "the corrupt file must be replaced by valid content, got: {rewritten}"
+        );
     }
 }

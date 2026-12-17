@@ -93,6 +93,15 @@ Entries reference commits by their short hash so every line can be verified with
   (the TLS pin gate rejects unknown certs pre-handshake) and the note now says
   so instead of reading like a pending task; the reachable gap
   (`inboundRejected` without fingerprint/device name) stays open (D-05).
+- Transfer history now survives restarts and an in-flight outgoing transfer
+  can be cancelled (D-18): history is written to `transfer_history.json` on
+  every state transition (records still active at shutdown load as
+  `Failed ("interrupted by restart")`, corrupt files are logged and reset);
+  new `cancelTransfer` RPC (backend + test mode) → preload → Cancel button on
+  active outgoing records, routing the `FileTransferCancel` to the transfer's
+  own peer. The result keeps separate `ok` (local) and `peerNotified`/
+  `sendError` (wire) flags, and the UI says "Cancelled locally — peer could
+  not be notified" instead of implying delivery.
 
 ### Changed
 

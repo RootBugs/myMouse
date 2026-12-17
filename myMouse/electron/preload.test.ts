@@ -160,6 +160,38 @@ describe('preload bridge: runtime validation (finding 5, no NaN / blank screen)'
     await expect(api.setGeneralSettings({})).resolves.toEqual({ ok: false, error: 'disk full' });
   });
 
+  it('cancelTransfer keeps the peerNotified/sendError honesty flags, drops extras, never rejects (D-18)', async () => {
+    const api = await loadApi();
+
+    mocks.invoke.mockResolvedValueOnce({
+      ok: true,
+      peerNotified: false,
+      sendError: 'peer offline',
+      transfer: { transfer_id: 't1', state: 'cancelled' },
+      extra: 'drop me',
+    });
+    const res = (await api.cancelTransfer('t1', 'cancelled by user')) as Record<string, unknown>;
+    expect(mocks.invoke).toHaveBeenCalledWith('mymouse:call', 'cancelTransfer', {
+      transferId: 't1',
+      reason: 'cancelled by user',
+    });
+    expect(res).toEqual({ ok: true, peerNotified: false, sendError: 'peer offline' });
+    expect('transfer' in res).toBe(false);
+    expect('extra' in res).toBe(false);
+
+    // A non-boolean peerNotified must not be trusted into the UI.
+    mocks.invoke.mockResolvedValueOnce({ ok: true, peerNotified: 'yes' });
+    await expect(api.cancelTransfer('t1')).resolves.toEqual({ ok: true });
+
+    mocks.invoke.mockRejectedValueOnce(new Error('backend exited'));
+    await expect(api.cancelTransfer('t1')).resolves.toEqual({ ok: false });
+    mocks.invoke.mockResolvedValueOnce({ ok: false, error: 'unknown or already-finished transfer' });
+    await expect(api.cancelTransfer('t1')).resolves.toEqual({
+      ok: false,
+      error: 'unknown or already-finished transfer',
+    });
+  });
+
   it('listTransfers sanitizes numeric fields (no NaN) and filters malformed records', async () => {
     const api = await loadApi();
 

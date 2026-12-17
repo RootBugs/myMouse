@@ -115,7 +115,11 @@ impl AppState {
         let trust = TrustStore::load(config_dir.join("trust.json"));
         let layout = Layout::load(config_dir.join("layout.json"))?;
         let clipboard = ClipboardManager::new(device.id.clone(), settings.clipboard.clone());
-        let transfers = FileTransferManager::new(device.id.clone(), settings.file_transfer.clone());
+        let mut transfers =
+            FileTransferManager::new(device.id.clone(), settings.file_transfer.clone());
+        // D-18: history survives restarts (records still in flight when the
+        // last process exited are marked Failed by set_history_path).
+        transfers.set_history_path(config_dir.join("transfer_history.json"));
         Ok(Self {
             device_id: device.id,
             device_name: device.name,
@@ -980,6 +984,52 @@ async fn handle_request(
                 }
             }
             rpc_ok(id, json!({ "ok": true }));
+        }
+        "cancelTransfer" => {
+            // D-18: cancel an in-flight *outgoing* (or accepted incoming)
+            // transfer. The local state change happens first and is never
+            // rolled back by a network failure — instead both outcomes are
+            // reported (`peerNotified`), so the UI never claims a peer was
+            // told when it was not (D-14 honesty policy).
+            let transfer_id = params
+                .get("transferId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if transfer_id.is_empty() {
+                return rpc_err(id, "transferId is required");
+            }
+            let reason = params
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let cancelled = {
+                let mut st = state.lock().unwrap();
+                st.transfers.cancel(transfer_id, reason)
+            };
+            let Some((record, messages)) = cancelled else {
+                return rpc_err(id, "unknown or already-finished transfer");
+            };
+            let mut peer_notified = true;
+            let mut send_error: Option<String> = None;
+            for message in messages {
+                if let Err(error) = network
+                    .send_to(message, Some(record.peer_device_id.clone()))
+                    .await
+                {
+                    peer_notified = false;
+                    send_error = Some(error.clone());
+                    eprintln!("mymouse: transfer cancelled locally but peer not notified: {error}");
+                }
+            }
+            rpc_ok(
+                id,
+                json!({
+                    "ok": true,
+                    "peerNotified": peer_notified,
+                    "sendError": send_error,
+                    "transfer": record,
+                }),
+            );
         }
         "offerFile" => {
             let path = params.get("path").and_then(Value::as_str).unwrap_or("");
@@ -1951,6 +2001,102 @@ mod tests {
         .await
         .expect("the reject verdict must reach the peer that offered the file");
         assert_eq!(rejected, transfer_id);
+
+        shutdown_runtime(&network, || {});
+    }
+
+    #[tokio::test]
+    async fn cancel_transfer_routes_to_the_transfers_peer_not_the_active_peer() {
+        // D-18: cancelTransfer must target the peer recorded on the transfer
+        // (pc-b here), not the default active-peer route (pc-c) — the same
+        // routing class of bug that accept/reject had.
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = AppState::new(dir.path().to_path_buf()).unwrap();
+        app.trust.grant("pc-c", Capabilities::all());
+        app.settings.file_transfer.save_dir =
+            dir.path().join("downloads").to_string_lossy().to_string();
+        app.transfers
+            .set_settings(app.settings.file_transfer.clone());
+        let source = dir.path().join("out.txt");
+        std::fs::write(&source, b"outgoing payload").unwrap();
+        let (offer, _messages) = app.transfers.create_offer(&source, "pc-b").unwrap();
+        let transfer_id = offer.transfer_id.clone();
+
+        let state = Arc::new(Mutex::new(app));
+        let device_id = state.lock().unwrap().device_id.clone();
+        let network = network::start(
+            state.clone(),
+            device_id,
+            String::new(),
+            false,
+            Arc::new(AtomicBool::new(true)),
+        );
+
+        let (out_client, out_server) = tokio::io::duplex(4096);
+        network
+            .attach_outbound(
+                crate::transport::PeerStream::from_test_duplex(out_client),
+                "pc-b".into(),
+            )
+            .await
+            .unwrap();
+        let (in_client, in_server) = tokio::io::duplex(4096);
+        network
+            .attach_inbound(
+                crate::transport::PeerStream::from_test_duplex(in_client),
+                "pc-c".into(),
+            )
+            .await
+            .unwrap();
+        *network.active_peer_id().lock().unwrap() = Some("pc-c".into());
+
+        handle_request(
+            &state,
+            &network,
+            1,
+            &json!({
+                "method": "cancelTransfer",
+                "params": { "transferId": transfer_id, "reason": "cancelled by user" }
+            }),
+        )
+        .await;
+
+        let mut offering_peer = crate::transport::PeerStream::from_test_duplex(out_server);
+        let cancelled = tokio::time::timeout(std::time::Duration::from_millis(500), async {
+            loop {
+                match offering_peer.recv().await {
+                    Ok(Message::FileTransferCancel {
+                        transfer_id,
+                        reason,
+                    }) => break (transfer_id, reason),
+                    Ok(_) => continue,
+                    Err(error) => panic!("the peer's frame must decode: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("the cancel must reach the peer that owns the transfer, not the active peer");
+        assert_eq!(cancelled.0, transfer_id);
+        assert_eq!(cancelled.1.as_deref(), Some("cancelled by user"));
+
+        // Local state moved to Cancelled and stays in history (D-18 persist).
+        let record = state
+            .lock()
+            .unwrap()
+            .transfers
+            .history()
+            .iter()
+            .find(|r| r.transfer_id == transfer_id)
+            .cloned()
+            .expect("cancelled transfer stays in history");
+        assert_eq!(record.state, file_transfer::TransferState::Cancelled);
+        let history_file = dir.path().join("transfer_history.json");
+        assert!(
+            std::fs::read_to_string(&history_file)
+                .unwrap_or_default()
+                .contains(&transfer_id),
+            "the terminal transition must be on disk under the config dir"
+        );
 
         shutdown_runtime(&network, || {});
     }

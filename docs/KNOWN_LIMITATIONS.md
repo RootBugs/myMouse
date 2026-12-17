@@ -36,7 +36,7 @@ evidence), `docs/security/THREAT_MODEL.md` (security gaps), `docs/audit/INITIAL_
 | DPI/scale-corrected mapping (proportional only today) | Partial | audit §4 |
 | Topology drag-and-drop editor (view is read-only) | Not implemented | audit §4 |
 | System tray | Not implemented (orphan `TrayMenu.ts` removed 2026-12-17) | D-12 resolved; feature = P2-15 |
-| Transfer history UI; cancel of an *outgoing* transfer | Not implemented | D-18 |
+| Transfer history persist; cancel of an *outgoing* transfer | **Done 2026-12-17** — history written to `transfer_history.json` on state transitions (in-flight records load as Failed); `cancelTransfer` RPC/preload/UI with `peerNotified` honesty flag | D-18 resolved (no two-instance cancel test — RPC-level only) |
 | Clipboard **image** sync | Read path fixed 2026-12-17 (CF_DIB → PNG via `dib_to_png`, synthetic tests only); **but no local clipboard watcher — local→remote sync never fires on its own (D-20)**; paletted (1/4/8 bpp) DIBs still rejected by name | D-13 resolved / D-20 open |
 | Local→remote clipboard sync (text too) | Not implemented end to end — only the manual "Send clipboard" button pushes; `clipboardRead` RPC has no caller | D-20 |
 | `cursor_scoped` clipboard mode | Not implemented — option removed from UI; backend normalizes to global with a warning (no silent no-op) | D-17 resolved |

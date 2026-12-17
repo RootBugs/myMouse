@@ -28,7 +28,7 @@
 | D-15 (zero `// SAFETY:` comments, ignored release-path `SendInput` returns) | **Fixed & verified** — all 18 `unsafe` occurrences documented with invariants; the 3 ignored release-path `SendInput` counts now log `sent/expected`; fmt check + backend 150 green (2026-12-15) |
 | D-07 (stale benchmark report) | **Fixed & verified** — `npm run benchmark` re-run at HEAD 2026-12-15 (exit 0): fresh dated numbers, real log paths, honest reconnect disclaimer kept; generator footer link corrected to IMPLEMENTATION_ROADMAP |
 | D-08 (stale checkboxes / version drift across dated plans) | **Fixed under the dated-record policy** — all **10** files under `docs/superpowers/` now carry a superseded-status banner (last 5 in `c7ee32f`, 2026-12-15); inner numbers/boxes deliberately left as written (they are dated records). Verified by a banner-grep across the whole tree (10/10) |
-| D-05, D-11..D-13, D-17..D-18 | **D-05, D-11, D-12, D-13, D-17 resolved** (2026-12-15/17); **D-18 open** — see §12 for the prioritized plan |
+| D-05, D-11..D-13, D-17..D-18 | **All resolved** 2026-12-15/17 (D-05 `7df12ec`, D-11/D-12/D-17 `7d0e672`, D-13 `3e57f9b`, D-18 same-day) — open findings are D-19 leftovers, D-20 and §12 P2 items |
 
 ---
 
@@ -469,6 +469,33 @@ restart. `grep cancelTransfer` over the whole tree → **0 matches**: the UI can
 *incoming* transfer but cannot cancel an *in-flight outgoing* one (peer-side cancel exists at
 `file_transfer.rs:719`, `network.rs:1377`, but no RPC/preload path exposes it).
 
+**RESOLVED 2026-12-17** (both halves):
+
+- **History persists:** `FileTransferManager` gained `set_history_path` — the history is
+  written to `transfer_history.json` next to `settings.json` on every **state transition**
+  (not per chunk), loaded at startup, capped at 200, and a record that was still in flight
+  when the process died loads as `Failed ("interrupted by restart")` instead of pretending
+  to still be active. A corrupt/unreadable file is logged by name and starts fresh rather
+  than blocking startup; write failures are logged, never silently swallowed (D-14 policy).
+- **Outgoing cancel:** new backend RPC `cancelTransfer` (real backend + test mode) →
+  `FileTransferManager::cancel()` marks the record `Cancelled`, keeps it in history, and
+  emits `FileTransferCancel` **to the peer recorded on the transfer** (not the active-peer
+  default — the routing bug class accept/reject already had). Preload exposes
+  `cancelTransfer` with a dedicated validator that keeps the honesty flags: the response is
+  `ok` (local cancel happened) **plus `peerNotified`/`sendError`** — a local-only cancel is
+  surfaced in the UI as "Cancelled locally — peer could not be notified: …", never as a
+  delivered one. The FileTransfer view shows a Cancel button for active *outgoing* records
+  (incoming offers keep Accept/Reject).
+
+Evidence: backend **156 unit + 4 integration tests, 0 failed** (new: `cancel_outgoing_…`,
+`history_survives_restart…`, `corrupt_history_file…`, and an RPC-level routing test
+`cancel_transfer_routes_to_the_transfers_peer_not_the_active_peer` that pins the cancel to
+the transfer's peer while a different peer is active); vitest **131/131** (+5: preload
+honesty flags, Cancel-button visibility, delivered/local-only/refused outcomes);
+`fmt` ×3, `tsc`+vite build, smoke, NSIS dist, `installer/verify.ps1` all exit 0.
+Loopback-level end-to-end (two real processes cancelling over TLS) is **not** covered —
+the wire message is asserted at RPC level, not across two live instances.
+
 ### D-19 — MEDIUM · Dependency vulnerabilities and maintenance status (found by the new supply-chain gates, 2026-12-15)
 
 Not present as a finding in the original draft — surfaced when the `cargo-deny` / `npm audit`
@@ -538,7 +565,7 @@ silently omitted.
 | macOS | SwiftUI shell, key mapping + trust store unit tests (6) | **no sockets, no TLS, no mDNS, no bincode-compatible codec** — `ScaffoldTransport` throws |
 | System tray / diagnostics / permission guidance screens | — | **not present** in the tree (orphan `TrayMenu.ts` removed 2026-12-17 — D-12 resolved; tray feature itself is P2-15) |
 | Quick Drop | in-app drop zone → `offerFile` works (`src/components/FileTransfer.tsx`); `quick_drop_enabled` now **gates** the zone (D-11) | no OS-level drag-drop |
-| Transfer history / outgoing cancel | rendered from an in-memory list (cap 200) | **lost on restart**; no `cancelTransfer` RPC → cannot cancel an in-flight outgoing transfer (D-18) |
+| Transfer history / outgoing cancel | **persisted** to `transfer_history.json` on every state transition (loads at startup; in-flight records load as `Failed`); `cancelTransfer` RPC → preload → Cancel button on active outgoing records, with `peerNotified`/`sendError` honesty flags | **no two-instance cancel test** — the wire message is asserted at RPC level only (D-18 done 2026-12-17) |
 
 ---
 
@@ -733,10 +760,10 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
 17. Reconnect policy + measured reconnect time.
 18. ~~D-11/D-12/D-17/D-18: either wire the dead affordances (settings, tray, cursor-scoped mode,
     transfer history/cancel) or remove the UI claims — product decision, no silent no-ops.~~
-    **D-11, D-12, D-17 done 2026-12-17** (settings wired end to end incl. OS login item;
-    orphan `TrayMenu.ts` deleted; cursor-scoped removed from UI + backend normalizes to
-    global with a warning). **D-18 still open** — transfer history persist + outgoing
-    cancel RPC.
+    **All four done 2026-12-17** (settings wired end to end incl. OS login item; orphan
+    `TrayMenu.ts` deleted; cursor-scoped removed from UI + backend normalizes to global with
+    a warning; transfer history persisted + `cancelTransfer` RPC/preload/UI with honesty
+    flags) — `7d0e672`, `3e57f9b`, D-18 commit.
 19. ~~D-13: CF_DIB image read (or document PNG-only image sync in `limitations.md`).~~
     **Done 2026-12-17** — `dib_to_png()` + `CF_DIB` fallback in `os::read()`, `png` crate
     added, 5 synthetic-buffer tests; see D-13 for honest scope. **New: D-20** — a clipboard

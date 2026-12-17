@@ -60,8 +60,8 @@ All on branch `bot/integrated`, each verified before commit:
 4. ~~**Open-source prep:** CONTRIBUTING / CODE_OF_CONDUCT / CHANGELOG, `.github` issue+PR
    templates, THIRD-PARTY-NOTICES~~ **Done 2026-12-15** (`eafb66b`) — remaining: the first
    push that actually runs the CI workflow on GitHub.
-5. **Defects:** D-18, D-20 (D-05, D-11, D-12, D-13, D-17 done 2026-12-15/17); then
-   P2 product work (return-to-local + DPI, replay protection, transfer history).
+5. **Defects:** D-20 only (D-05, D-11, D-12, D-13, D-17, D-18 all done 2026-12-15/17); then
+   P2 product work (return-to-local + DPI, replay protection).
 6. **Field verification:** two physical PCs, Android device, macOS build — the only way any
    row reaches the *Hardware-verified* state.
 

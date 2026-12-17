@@ -436,6 +436,39 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
                     Err(error) => rpc_err(id, &error),
                 }
             }
+            "cancelTransfer" => {
+                // D-18 (test mode): same local-first semantics as the real
+                // backend; test mode has no attached peer, so the wire message
+                // is dropped after the state transition and peerNotified is
+                // reported as false rather than assumed true.
+                let transfer_id = params
+                    .get("transferId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if transfer_id.is_empty() {
+                    rpc_err(id, "transferId is required");
+                } else {
+                    let reason = params
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let cancelled = {
+                        let mut st = state.lock().unwrap();
+                        st.transfers.cancel(transfer_id, reason)
+                    };
+                    match cancelled {
+                        Some((record, _messages)) => rpc_response(
+                            id,
+                            json!({
+                                "ok": true,
+                                "peerNotified": false,
+                                "transfer": record,
+                            }),
+                        ),
+                        None => rpc_err(id, "unknown or already-finished transfer"),
+                    }
+                }
+            }
             "offerFile" => {
                 let path = params.get("path").and_then(Value::as_str).unwrap_or("");
                 let peer = params

@@ -97,6 +97,36 @@ export default function FileTransfer({ transfers, settings, onRefresh }: Props) 
                     <button onClick={async () => { try { await window.mymouse.rejectTransfer(t.transfer_id, 'rejected by user'); } catch { /* keep UI; refresh re-syncs */ } await onRefresh(); }}>Reject</button>
                   </>
                 )}
+                {/* D-18: cancel of an in-flight *outgoing* transfer (incoming
+                    offers already have Reject). The result carries
+                    peerNotified, so a local-only cancel says so instead of
+                    looking fully delivered. */}
+                {t.direction === 'outgoing' && ['offered', 'accepted', 'in_progress'].includes(t.state) && (
+                  <button
+                    onClick={async () => {
+                      try {
+                        // Not parseIpcResult(): that helper only keeps
+                        // {ok, error} and would drop `peerNotified`. The
+                        // preload call is already runtime-validated.
+                        const result = await window.mymouse.cancelTransfer(t.transfer_id, 'cancelled by user');
+                        if (!result.ok) {
+                          setMessage(result.error ?? 'Failed to cancel transfer');
+                        } else if (result.peerNotified === false) {
+                          setMessage(
+                            `Cancelled locally — peer could not be notified${result.sendError ? `: ${result.sendError}` : ''} (${t.name})`,
+                          );
+                        } else {
+                          setMessage(`Cancelled ${t.name}`);
+                        }
+                      } catch {
+                        setMessage('Failed to cancel transfer');
+                      }
+                      await onRefresh();
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
               </div>
             </li>
           ))}

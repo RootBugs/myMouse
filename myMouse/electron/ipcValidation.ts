@@ -339,6 +339,26 @@ export function validateActionResult(value: unknown): ActionResult {
   return result;
 }
 
+// D-18: `cancelTransfer` reports two independent outcomes — the local cancel
+// always happened (ok), and whether the peer was actually told
+// (`peerNotified`, with `sendError` when it was not). Both are surfaced;
+// neither may be fabricated.
+export interface CancelTransferResult {
+  ok: boolean;
+  peerNotified?: boolean;
+  sendError?: string;
+  error?: string;
+}
+
+export function validateCancelTransferResult(value: unknown): CancelTransferResult {
+  const obj = isPlainObject(value) ? value : {};
+  const result: CancelTransferResult = { ok: obj.ok === true };
+  if (typeof obj.peerNotified === 'boolean') result.peerNotified = obj.peerNotified;
+  if (typeof obj.sendError === 'string') result.sendError = obj.sendError;
+  if (typeof obj.error === 'string') result.error = obj.error;
+  return result;
+}
+
 export interface InputStateResult {
   ok: boolean;
   enabled: boolean;

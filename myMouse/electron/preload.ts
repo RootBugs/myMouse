@@ -4,6 +4,7 @@ import {
   validateDevices,
   validatePairingUri,
   validateActionResult,
+  validateCancelTransferResult,
   validateOfferFileResult,
   validateGetSettingsResult,
   validateGeneralSettingsResult,
@@ -78,6 +79,10 @@ contextBridge.exposeInMainWorld('mymouse', {
     invokeSafe('acceptTransfer', { transferId }, validateActionResult, { ok: false }),
   rejectTransfer: (transferId: string, reason?: string) =>
     invokeSafe('rejectTransfer', { transferId, reason }, validateActionResult, { ok: false }),
+  // D-18: keeps the `peerNotified` honesty flag — a local cancel that could
+  // not reach the peer must not look like a fully delivered one.
+  cancelTransfer: (transferId: string, reason?: string) =>
+    invokeSafe('cancelTransfer', { transferId, reason }, validateCancelTransferResult, { ok: false }),
   offerFile: (path: string, peerDeviceId?: string) =>
     invokeSafe('offerFile', { path, peerDeviceId }, validateOfferFileResult, { ok: false }),
   sendClipboard: (text: string) => invokeSafe('sendClipboard', { text }, validateActionResult, { ok: false }),
