@@ -44,6 +44,7 @@ All on branch `bot/integrated`, each verified before commit:
 | `c7ee32f` | **D-08**: superseded-status banners on the last 5 dated superpowers records (10/10 tree-wide verified) |
 | `eafb66b` | **Open-source community files (Stream 5)**: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md` (19/19 hashes verified), `.github` issue+PR templates, `THIRD-PARTY-NOTICES.md`; `license: Apache-2.0` added to `package.json`; README documentation index + Node 26 prerequisite |
 | `95e5e7f` | **P1 8b / D-19 (npm)**: dev-toolchain majors (electron-builder 26.18.1, vitest 5.1.2, vite 8.4.3, plugin-react 6.3.1) + scoped overrides — audit findings 22 → 8 moderate (0 high/critical; 1 root cause documented in KNOWN_LIMITATIONS §4); prod 0; full suite + NSIS dist + verify + smoke re-verified |
+| `7d0e672` | **D-11/D-12/D-17**: `setGeneralSettings` RPC wires `quick_drop_enabled` (gates drop zone) + `launch_at_start` (OS login item applied/read back/re-synced); `auto_reconnect` checkbox removed; orphan `TrayMenu.ts` deleted; cursor-scoped removed from UI + backend normalizes to global with a warning; fresh-install `AppSettings` defaults fixed — backend 151, vitest 126/126, fmt/build/smoke/dist/verify all exit 0 |
 
 ## Next up (plan: `docs/audit/INITIAL_AUDIT.md` §12)
 
@@ -57,7 +58,7 @@ All on branch `bot/integrated`, each verified before commit:
 4. ~~**Open-source prep:** CONTRIBUTING / CODE_OF_CONDUCT / CHANGELOG, `.github` issue+PR
    templates, THIRD-PARTY-NOTICES~~ **Done 2026-12-15** (`eafb66b`) — remaining: the first
    push that actually runs the CI workflow on GitHub.
-5. **Defects:** D-05, D-11, D-12, D-13, D-17, D-18; then
+5. **Defects:** D-05, D-13, D-18 (D-11, D-12, D-17 done 2026-12-17, `7d0e672`); then
    P2 product work (return-to-local + DPI, replay protection, transfer history).
 6. **Field verification:** two physical PCs, Android device, macOS build — the only way any
    row reaches the *Hardware-verified* state.

@@ -70,6 +70,15 @@ Entries reference commits by their short hash so every line can be verified with
   child events, graceful shutdown (`7c982fe`).
 - Release-path `SendInput` short counts are logged instead of ignored, and
   every `unsafe` site carries a `// SAFETY:` comment (D-15) (`b709682`).
+- Dead Settings toggles wired and silent no-ops removed (D-11, D-12, D-17)
+  (`7d0e672`): `quick_drop_enabled` gates the Quick Drop zone, `launch_at_start`
+  is applied through `app.setLoginItemSettings` only after the backend accepts
+  the patch (OS read-back reported as `launch_at_start_applied`, re-synced on
+  every backend start), the `auto_reconnect` checkbox was removed (reconnect
+  policy is P2-17, field kept for schema compat), the orphan `TrayMenu.ts` was
+  deleted, and cursor-scoped clipboard requests are normalized to global with a
+  warning instead of persisting a no-op. Fresh-install settings defaults now
+  match the serde field defaults (`AppSettings::default`).
 
 ### Changed
 
