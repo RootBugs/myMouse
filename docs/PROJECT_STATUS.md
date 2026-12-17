@@ -46,7 +46,7 @@ All on branch `bot/integrated`, each verified before commit:
 | `95e5e7f` | **P1 8b / D-19 (npm)**: dev-toolchain majors (electron-builder 26.18.1, vitest 5.1.2, vite 8.4.3, plugin-react 6.3.1) + scoped overrides — audit findings 22 → 8 moderate (0 high/critical; 1 root cause documented in KNOWN_LIMITATIONS §4); prod 0; full suite + NSIS dist + verify + smoke re-verified |
 | `7d0e672` | **D-11/D-12/D-17**: `setGeneralSettings` RPC wires `quick_drop_enabled` (gates drop zone) + `launch_at_start` (OS login item applied/read back/re-synced); `auto_reconnect` checkbox removed; orphan `TrayMenu.ts` deleted; cursor-scoped removed from UI + backend normalizes to global with a warning; fresh-install `AppSettings` defaults fixed — backend 151, vitest 126/126, fmt/build/smoke/dist/verify all exit 0 |
 | `3e57f9b` | **D-13**: `dib_to_png()` + `CF_DIB` fallback in `os::read()` (headers 40/108/124, 16/24/32 bpp, BI_RGB/BI_BITFIELDS, named rejections, 640 KB caps); new dep `png 0.18.1` (deny ×3 ok); 5 synthetic-buffer tests — backend **152 unit + 4 integ**, fmt/smoke/dist/verify exit 0; **new finding D-20** (no clipboard watcher — local→remote never fires) documented |
-| `68b7b6e` | **D-05**: `HOST_VISIBILITY_DESIGN.md` moved `backend/tests/` → `docs/` + dated status block (requirement unreachable by design — TLS pin gate; reachable `inboundRejected` gap stays open); audit + KNOWN_LIMITATIONS updated — doc-only, no code |
+| `7df12ec` | **D-05**: `HOST_VISIBILITY_DESIGN.md` moved `backend/tests/` → `docs/` + dated status block (requirement unreachable by design — TLS pin gate; reachable `inboundRejected` gap stays open); audit + KNOWN_LIMITATIONS updated — doc-only, no code |
 
 ## Next up (plan: `docs/audit/INITIAL_AUDIT.md` §12)
 
