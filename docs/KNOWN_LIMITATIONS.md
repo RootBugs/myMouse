@@ -35,11 +35,12 @@ evidence), `docs/security/THREAT_MODEL.md` (security gaps), `docs/audit/INITIAL_
 | Return-to-local cursor re-entry | Not implemented | audit §12 P2 |
 | DPI/scale-corrected mapping (proportional only today) | Partial | audit §4 |
 | Topology drag-and-drop editor (view is read-only) | Not implemented | audit §4 |
-| System tray (orphan `TrayMenu.ts` only) | Not implemented | D-12 |
+| System tray | Not implemented (orphan `TrayMenu.ts` removed 2026-12-17) | D-12 resolved; feature = P2-15 |
 | Transfer history UI; cancel of an *outgoing* transfer | Not implemented | D-18 |
 | Clipboard **image** sync | PNG-only; CF_DIB read is a no-op | D-13 |
-| `cursor_scoped` clipboard mode | Setting exists; mode is a no-op | D-17 |
-| Settings `auto_reconnect` / `launch_at_start` / `quick_drop_enabled` | Persist but nothing reads them | D-11 |
+| `cursor_scoped` clipboard mode | Not implemented — option removed from UI; backend normalizes to global with a warning (no silent no-op) | D-17 resolved |
+| Settings `auto_reconnect` | No checkbox in UI (reconnect policy is P2-17); field kept in the schema for `settings.json` compatibility | D-11 resolved |
+| Settings `launch_at_start` / `quick_drop_enabled` | Wired: persisted via `setGeneralSettings`, drop zone gated, OS start-up entry applied + read back | D-11 resolved (unit-tested; not verified on real hardware) |
 | `HOST_VISIBILITY` flag | Set but unreachable in logic | D-05 |
 | Connection diagnostics / measured reconnect time | Heartbeat exists; reconnect time unmeasured, no backoff | audit §4 |
 | Protocol fuzzing; cross-language (Swift) codec | Not implemented (Rust↔Kotlin golden vectors exist) | audit §5 |

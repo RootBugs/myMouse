@@ -29,6 +29,40 @@ function notify(message: unknown): void {
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// D-11: `launch_at_start` is persisted by the backend, but the OS start-up
+// entry belongs to Electron (`app.setLoginItemSettings`). Returns whether the
+// OS actually accepted the entry — read back from the OS, never assumed — so
+// the renderer can warn instead of silently claiming success.
+function applyLoginItem(openAtLogin: boolean): boolean {
+  try {
+    app.setLoginItemSettings({ openAtLogin });
+    return app.getLoginItemSettings().openAtLogin === openAtLogin;
+  } catch (error) {
+    console.error(`[mymouse] launch-at-start not applied: ${String(error)}`);
+    return false;
+  }
+}
+
+// Re-apply the persisted launch_at_start after every backend (re)start so the
+// OS entry cannot drift from settings.json (external edits, respawn, reinstall).
+async function syncLoginItemFromBackend(): Promise<void> {
+  const currentBridge = bridge;
+  if (!currentBridge) return;
+  try {
+    const result = await currentBridge.send('getSettings', {});
+    const settings = isRecord(result) && isRecord(result.settings) ? result.settings : null;
+    if (settings && typeof settings.launch_at_start === 'boolean') {
+      applyLoginItem(settings.launch_at_start);
+    }
+  } catch (error) {
+    console.error(`[mymouse] launch-at-start sync failed: ${String(error)}`);
+  }
+}
+
 function cancelStable(): void {
   if (stableTimer !== null) {
     clearTimeout(stableTimer);
@@ -115,6 +149,7 @@ function startBackend(): void {
     }, RESPAWN_STABLE_MS);
     (stableTimer as { unref?: () => void }).unref?.();
     notify({ notification: 'backendRestarted' });
+    void syncLoginItemFromBackend();
   });
 
   child.on('error', (error: Error) => {
@@ -148,6 +183,17 @@ function registerIpcHandler(): void {
     }
     if (!backendAvailable || !bridge) {
       throw new Error('backend exited');
+    }
+    // D-11: launch_at_start needs the backend (persist) AND the OS entry
+    // (Electron). Only after the backend accepts the patch is the OS entry
+    // touched, and its result is read back and reported, never assumed.
+    if (method === 'setGeneralSettings') {
+      const result = await bridge.send(method, params ?? {});
+      const wantsLaunch = isRecord(params) && typeof params.launch_at_start === 'boolean';
+      if (wantsLaunch && isRecord(result) && result.ok === true) {
+        return { ...result, launch_at_start_applied: applyLoginItem(params.launch_at_start as boolean) };
+      }
+      return result;
     }
     return bridge.send(method, params ?? {});
   });

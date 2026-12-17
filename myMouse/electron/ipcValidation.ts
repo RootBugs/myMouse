@@ -397,6 +397,35 @@ export function validateGetSettingsResult(value: unknown): GetSettingsResult {
   return { ok: true, settings: validateSettings(obj.settings) };
 }
 
+// D-11: `setGeneralSettings` returns the full settings plus two honesty flags:
+// `persisted` (did settings.json actually get written — false means the change
+// is in memory only) and `launch_at_start_applied` (added by the main process,
+// which owns `app.setLoginItemSettings`; false means the OS rejected the
+// start-up entry).
+export interface GeneralSettingsResult {
+  ok: boolean;
+  settings?: AppSettings;
+  persisted?: boolean;
+  launch_at_start_applied?: boolean;
+  error?: string;
+}
+
+export function validateGeneralSettingsResult(value: unknown): GeneralSettingsResult {
+  const obj = isPlainObject(value) ? value : {};
+  if (obj.ok !== true || !isPlainObject(obj.settings)) {
+    const message = safeString(obj.error, '');
+    return message ? { ok: false, error: message } : { ok: false };
+  }
+  const result: GeneralSettingsResult = {
+    ok: true,
+    settings: validateSettings(obj.settings),
+    persisted: obj.persisted === true,
+    launch_at_start_applied: obj.launch_at_start_applied === true,
+  };
+  if (typeof obj.error === 'string') result.error = obj.error;
+  return result;
+}
+
 export interface OfferFileResult extends ActionResult {
   offer?: unknown;
 }

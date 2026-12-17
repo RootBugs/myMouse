@@ -274,12 +274,43 @@ branches on any of them. So the Settings checkboxes persist and do nothing (e.g.
 does not gate the drop zone, `auto_reconnect` matches the documented "no auto-reconnect" state
 but looks like a working toggle).
 
+**RESOLVED 2026-12-17** (wired, with the one affordance that had no design removed):
+
+- **`quick_drop_enabled`** now gates the Quick Drop zone in `src/components/FileTransfer.tsx`
+  — when off, the zone is replaced by an explanatory hint (no dead drop target).
+- **`launch_at_start`** persists through the new backend RPC `setGeneralSettings`
+  (`backend/src/main.rs`, mirrored in `test_mode.rs`) and is applied to the OS by
+  `electron/main.ts` via `app.setLoginItemSettings` — only *after* the backend accepts the
+  patch, then **read back from the OS** and reported as `launch_at_start_applied` instead of
+  being assumed. Every backend (re)start re-syncs the entry from `settings.json`
+  (`syncLoginItemFromBackend`), so the OS entry cannot drift from the persisted value.
+- **`auto_reconnect`**: checkbox **removed** from the UI — reconnection policy does not exist
+  (tracked as P2-17), so a toggle that could not do anything was the same silent no-op this
+  audit flags elsewhere. The field stays in the schema for `settings.json` compatibility.
+- Settings checkboxes are interactive and surface both honesty flags (`persisted`,
+  `launch_at_start_applied`) as user-visible messages; a rejected call says so.
+- **Related fix found by the new test:** a fresh install (no `settings.json`) went through
+  `AppSettings::default()` (derived `Default` → `false`) while a file missing the field went
+  through serde's `default = "default_true"` — the two disagreed. `AppSettings` now has an
+  explicit `Default` matching the serde defaults.
+
+Evidence: backend test `set_general_settings_applies_persists_and_ignores_bad_types`
+(applies, persists to `settings.json`, ignores wrong-typed/unknown fields); vitest **126/126**
+(new coverage in `Settings.test.tsx`, `FileTransfer.test.tsx`, `preload.test.ts`,
+`ipcValidation.test.ts`); `tsc`+vite build, two-instance smoke, NSIS dist +
+`installer/verify.ps1` all exit 0.
+
 ### D-12 — MEDIUM · Orphan `src/components/TrayMenu.ts` — no system tray exists
 
 `buildTrayMenuTemplate()` is exported by `src/components/TrayMenu.ts` and referenced **only** by
 the stale root plan (`docs/superpowers/plans/2026-11-23-...md:437`). `git grep TrayMenu` and
 `grep Tray|Menu.buildFromTemplate` over `electron/` → **no imports, no `Tray`**. The system tray
 feature is not implemented; a leftover template file makes it look partially built.
+
+**RESOLVED 2026-12-17:** `src/components/TrayMenu.ts` was deleted. `git grep TrayMenu` over
+code now returns 0 hits (remaining hits are dated docs: this finding, the superseded plan, the
+matrix row). The *system tray feature itself* remains unimplemented and is tracked as P2-15 —
+this finding was only about the orphan file implying otherwise.
 
 ### D-13 — MEDIUM · `CF_DIB` clipboard image read is a literal no-op
 
@@ -381,6 +412,22 @@ behaviour the master prompt forbids presenting as real.
 definition and that match arm — `ClipboardManager` branches only on `enabled`, never on `mode`.
 Selecting "cursor-scoped" changes nothing at runtime ([SILENT]).
 
+**RESOLVED 2026-12-17** (option removed; the only documented semantics is a dated spec line,
+with no implementable design anywhere, so "wire it" was not an option):
+
+- The Settings UI no longer offers a mode select — it displays
+  "Mode: Global last-write-wins (the only supported mode)" instead of a choice that did
+  nothing.
+- `apply_clipboard_settings` (`backend/src/main.rs`) now **normalizes** a `cursor_scoped`
+  request back to `Global` and prints a stderr warning naming the reason, instead of
+  persisting a mode that would silently behave like global. `test_mode.rs` shares the same
+  path.
+- `ClipboardMode::CursorScoped` remains in the enum/serde schema so existing `settings.json`
+  files keep loading; a load-time normalization pass is deferred to the post-D-13
+  `clipboard.rs` review.
+
+Evidence: covered by the settings tests; suite vitest 126/126 + backend 151 green.
+
 ### D-18 — LOW-MED · Transfer history is in-memory only; no local cancel
 
 `file_transfer.rs:157` keeps `history: Vec<TransferRecord>` (cap 200 at `:215-217`) — lost on
@@ -432,8 +479,8 @@ crates.
 | Peer connection lifecycle | generation binding, `ConnectionClosed` ordering, shutdown cleanup, read **and** write timeouts (15 s) | no keepalive *probe* — relies on the peer's own heartbeat |
 | Android | pinned mutual TLS, no-self-grant pairing, trust store, touch→`InputEvent`, file transfer UI | **no `.so`/UniFFI** (native Kotlin bridge instead), **no remote screen video**, notification listener is a no-op scaffold, `versionName "0.1.0-phase3-scaffold"` |
 | macOS | SwiftUI shell, key mapping + trust store unit tests (6) | **no sockets, no TLS, no mDNS, no bincode-compatible codec** — `ScaffoldTransport` throws |
-| System tray / diagnostics / permission guidance screens | — | **not present** in the tree (orphan `TrayMenu.ts` only — D-12) |
-| Quick Drop | in-app drop zone → `offerFile` works (`src/components/FileTransfer.tsx:38-70`) | `quick_drop_enabled` setting is dead (D-11); no OS-level drag-drop |
+| System tray / diagnostics / permission guidance screens | — | **not present** in the tree (orphan `TrayMenu.ts` removed 2026-12-17 — D-12 resolved; tray feature itself is P2-15) |
+| Quick Drop | in-app drop zone → `offerFile` works (`src/components/FileTransfer.tsx`); `quick_drop_enabled` now **gates** the zone (D-11) | no OS-level drag-drop |
 | Transfer history / outgoing cancel | rendered from an in-memory list (cap 200) | **lost on restart**; no `cancelTransfer` RPC → cannot cancel an in-flight outgoing transfer (D-18) |
 
 ---
@@ -625,8 +672,12 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
 15. System tray, Quick Drop, transfer history, diagnostics.
 16. Replay protection.
 17. Reconnect policy + measured reconnect time.
-18. D-11/D-12/D-17/D-18: either wire the dead affordances (settings, tray, cursor-scoped mode,
-    transfer history/cancel) or remove the UI claims — product decision, no silent no-ops.
+18. ~~D-11/D-12/D-17/D-18: either wire the dead affordances (settings, tray, cursor-scoped mode,
+    transfer history/cancel) or remove the UI claims — product decision, no silent no-ops.~~
+    **D-11, D-12, D-17 done 2026-12-17** (settings wired end to end incl. OS login item;
+    orphan `TrayMenu.ts` deleted; cursor-scoped removed from UI + backend normalizes to
+    global with a warning). **D-18 still open** — transfer history persist + outgoing
+    cancel RPC.
 19. D-13: CF_DIB image read (or document PNG-only image sync in `limitations.md`).
 
 **P3 — platforms**

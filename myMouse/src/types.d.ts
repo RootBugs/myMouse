@@ -88,6 +88,21 @@ declare global {
         Promise<{ ok: boolean; settings?: ClipboardSettings }>;
       setFileTransferSettings: (settings: { autoAccept?: boolean; saveDir?: string; maxTransferBytes?: number }) =>
         Promise<{ ok: boolean; settings?: FileTransferSettings }>;
+      // D-11: bool-only general patch. `persisted=false` means settings.json was
+      // not written; `launch_at_start_applied=false` means the OS rejected the
+      // start-up entry (only present when launch_at_start was in the patch).
+      setGeneralSettings: (settings: {
+        auto_reconnect?: boolean;
+        launch_at_start?: boolean;
+        quick_drop_enabled?: boolean;
+      }) =>
+        Promise<{
+          ok: boolean;
+          settings?: AppSettings;
+          persisted?: boolean;
+          launch_at_start_applied?: boolean;
+          error?: string;
+        }>;
 
       listTransfers: () => Promise<{ ok: boolean; transfers: TransferRecord[] }>;
       acceptTransfer: (transferId: string) => Promise<{ ok: boolean; error?: string }>;

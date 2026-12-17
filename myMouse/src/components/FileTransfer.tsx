@@ -56,18 +56,25 @@ export default function FileTransfer({ transfers, settings, onRefresh }: Props) 
         Files from trusted peers auto-save to {settings.file_transfer.save_dir || 'the configured folder'} when auto-accept is enabled.
       </p>
 
-      <div
-        className={dragging ? 'drop-zone dragging' : 'drop-zone'}
-        onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-        role="region"
-        aria-label="Quick Drop zone"
-      >
-        <strong>Quick Drop</strong>
-        <p className="hint">Drop files here to send them to a trusted peer.</p>
-        <p className="hint">Max size: {formatBytes(settings.file_transfer.max_transfer_bytes)}</p>
-      </div>
+      {/* D-11: quick_drop_enabled now gates the drop zone for real. */}
+      {settings.quick_drop_enabled ? (
+        <div
+          className={dragging ? 'drop-zone dragging' : 'drop-zone'}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          role="region"
+          aria-label="Quick Drop zone"
+        >
+          <strong>Quick Drop</strong>
+          <p className="hint">Drop files here to send them to a trusted peer.</p>
+          <p className="hint">Max size: {formatBytes(settings.file_transfer.max_transfer_bytes)}</p>
+        </div>
+      ) : (
+        <p className="hint">
+          Quick Drop zone is off — enable it in Settings to drop files here.
+        </p>
+      )}
 
       {message && <p className="hint">{message}</p>}
 

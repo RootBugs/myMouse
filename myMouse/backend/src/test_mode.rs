@@ -13,7 +13,8 @@ use crate::network::{start as start_network, PeerRuntimeHandle};
 use crate::transport::{Client, Server};
 use crate::trust::{is_valid_id, Capabilities};
 use crate::{
-    apply_clipboard_settings, apply_file_transfer_settings, clipboard_message_from_params, AppState,
+    apply_clipboard_settings, apply_file_transfer_settings, apply_general_settings,
+    clipboard_message_from_params, AppState,
 };
 use mymouse_protocol::{Message, PROTOCOL_VERSION};
 use serde_json::{json, Value};
@@ -380,6 +381,17 @@ pub async fn run(config: TestConfig) -> Result<(), Box<dyn Error + Send + Sync>>
                 rpc_response(
                     id,
                     json!({ "ok": true, "settings": st.settings.file_transfer }),
+                );
+            }
+            "setGeneralSettings" => {
+                let mut st = state.lock().unwrap();
+                let persisted = apply_general_settings(&mut st, &params);
+                if let Err(error) = &persisted {
+                    eprintln!("mymouse: general settings applied in memory but NOT saved: {error}");
+                }
+                rpc_response(
+                    id,
+                    json!({ "ok": true, "settings": st.settings, "persisted": persisted.is_ok() }),
                 );
             }
             "listTransfers" => {

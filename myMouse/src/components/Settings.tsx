@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   isRecord,
+  parseAppSettings,
   parseClipboardSettings,
   parseFileTransferSettings,
   parseIpcResult,
@@ -20,6 +21,7 @@ export default function Settings({ settings, onChange, onRefresh }: Props) {
   const [fingerprint, setFingerprint] = useState('');
   const [connectionMessage, setConnectionMessage] = useState('');
   const [localFingerprint, setLocalFingerprint] = useState('');
+  const [generalMessage, setGeneralMessage] = useState('');
 
   const showLocalIdentity = async () => {
     try {
@@ -73,6 +75,36 @@ export default function Settings({ settings, onChange, onRefresh }: Props) {
     await onRefresh();
   };
 
+  // D-11: general settings are real toggles now — the backend persists them,
+  // and launch_at_start additionally applies the OS start-up entry in the
+  // main process. Both honesty flags are surfaced instead of swallowed.
+  const updateGeneral = async (patch: {
+    auto_reconnect?: boolean;
+    launch_at_start?: boolean;
+    quick_drop_enabled?: boolean;
+  }) => {
+    try {
+      const result = await window.mymouse.setGeneralSettings(patch);
+      if (isRecord(result) && result.ok === true) {
+        const parsed = isRecord(result.settings) ? parseAppSettings(result.settings) : null;
+        if (parsed) onChange(parsed);
+        const notes: string[] = [];
+        if (result.persisted === false) {
+          notes.push('Applied for this session, but could not be saved to disk.');
+        }
+        if ('launch_at_start' in patch && result.launch_at_start_applied === false) {
+          notes.push('Windows did not accept the start-up entry.');
+        }
+        setGeneralMessage(notes.join(' '));
+      } else {
+        setGeneralMessage('Could not save general settings.');
+      }
+    } catch {
+      setGeneralMessage('Could not save general settings.');
+    }
+    await onRefresh();
+  };
+
   return (
     <section>
       <h1>Settings</h1>
@@ -87,16 +119,10 @@ export default function Settings({ settings, onChange, onRefresh }: Props) {
         />{' '}
         Enable clipboard sync
       </label>
-      <label>
-        Mode{' '}
-        <select
-          value={settings.clipboard.mode}
-          onChange={(e) => void updateClipboard({ mode: e.target.value as 'global' | 'cursor_scoped' })}
-        >
-          <option value="global">Global last-write-wins</option>
-          <option value="cursor_scoped">Cursor-scoped</option>
-        </select>
-      </label>
+      {/* D-17: cursor-scoped has no implementation and no design, so the mode
+          is a display of the one supported behaviour instead of a select that
+          silently did nothing. */}
+      <p className="hint">Mode: Global last-write-wins (the only supported mode).</p>
 
       <h2>File transfer</h2>
       <label>
@@ -150,9 +176,26 @@ export default function Settings({ settings, onChange, onRefresh }: Props) {
       {connectionMessage && <p className="hint">{connectionMessage}</p>}
 
       <h2>General</h2>
-      <label><input type="checkbox" checked={settings.auto_reconnect} readOnly /> Auto reconnect</label>
-      <label><input type="checkbox" checked={false} readOnly /> Launch at Windows start (off until you enable it)</label>
-      <label><input type="checkbox" checked={settings.quick_drop_enabled} readOnly /> Quick Drop zone</label>
+      <label>
+        <input
+          type="checkbox"
+          checked={settings.launch_at_start}
+          onChange={(e) => void updateGeneral({ launch_at_start: e.target.checked })}
+        />{' '}
+        Launch at Windows start
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={settings.quick_drop_enabled}
+          onChange={(e) => void updateGeneral({ quick_drop_enabled: e.target.checked })}
+        />{' '}
+        Quick Drop zone
+      </label>
+      {generalMessage && <p className="hint">{generalMessage}</p>}
+      <p className="hint">
+        Auto reconnect is not implemented: after a dropped connection, reconnect manually from the Dashboard.
+      </p>
       <p className="hint">Use Emergency stop on the Dashboard to close the input gate immediately; remote hotkeys are rejected.</p>
       <p className="hint">v1 cannot inject into UAC prompts, secure desktop, or locked sessions.</p>
     </section>

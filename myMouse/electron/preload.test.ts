@@ -134,6 +134,32 @@ describe('preload bridge: runtime validation (finding 5, no NaN / blank screen)'
     expect(res.settings.file_transfer.max_transfer_bytes).toBeGreaterThan(0);
   });
 
+  it('setGeneralSettings validates the full result, keeps honesty flags, never rejects (D-11)', async () => {
+    const api = await loadApi();
+
+    mocks.invoke.mockResolvedValueOnce({
+      ok: true,
+      settings: { quick_drop_enabled: false, junk: 1 },
+      persisted: true,
+      launch_at_start_applied: false,
+      extra: 'drop me',
+    });
+    const res = (await api.setGeneralSettings({ quick_drop_enabled: false })) as Record<string, unknown>;
+    expect(mocks.invoke).toHaveBeenCalledWith('mymouse:call', 'setGeneralSettings', { quick_drop_enabled: false });
+    expect(res.ok).toBe(true);
+    expect(res.persisted).toBe(true);
+    expect(res.launch_at_start_applied).toBe(false);
+    expect('extra' in res).toBe(false);
+    expect((res.settings as { quick_drop_enabled: boolean }).quick_drop_enabled).toBe(false);
+
+    mocks.invoke.mockRejectedValueOnce(new Error('backend exited'));
+    await expect(api.setGeneralSettings({})).resolves.toEqual({ ok: false });
+    mocks.invoke.mockResolvedValueOnce({ ok: true }); // ok without settings is malformed
+    await expect(api.setGeneralSettings({})).resolves.toEqual({ ok: false });
+    mocks.invoke.mockResolvedValueOnce({ ok: false, error: 'disk full' });
+    await expect(api.setGeneralSettings({})).resolves.toEqual({ ok: false, error: 'disk full' });
+  });
+
   it('listTransfers sanitizes numeric fields (no NaN) and filters malformed records', async () => {
     const api = await loadApi();
 

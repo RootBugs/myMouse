@@ -57,11 +57,13 @@ than its evidence:
 
 | Feature | Implemented | Tested (controlled) | Hardware-verified | Evidence / gap |
 |---|---|---|---|---|
-| Control UI (React) | ✅ | ✅ 112 tests | ❌ | vitest suite |
+| Control UI (React) | ✅ | ✅ 126 tests | ❌ | vitest suite |
 | JSON-RPC over local IPC + input validation | ✅ | ✅ | ❌ | `ipcValidation` tests; `preload.test.ts` |
 | Settings persistence (clipboard / file transfer) | ✅ | ✅ | ❌ | D-14: responses now carry `persisted`, failures logged |
-| Settings: `auto_reconnect` / `launch_at_start` / `quick_drop_enabled` | ⚠️ dead toggles | — | ❌ | persist but nothing reads them (D-11) — wire or remove |
-| System tray | ❌ | ❌ | ❌ | orphan `TrayMenu.ts` only (D-12) |
+| Settings: `launch_at_start` / `quick_drop_enabled` | ✅ | ✅ unit-tested | ❌ | D-11: `setGeneralSettings` RPC persists; drop zone gated; OS start-up entry applied in main + read back (`launch_at_start_applied`) — synthetic/unit only, not on real hardware |
+| Settings: `auto_reconnect` | ❌ | ❌ | ❌ | D-11: checkbox removed (reconnect = P2-17); field kept for schema compat |
+| Clipboard mode `cursor_scoped` | ❌ | ✅ normalization tested | ❌ | D-17: option removed from UI; backend warns + forces global (no silent no-op) |
+| System tray | ❌ | ❌ | ❌ | orphan `TrayMenu.ts` removed 2026-12-17 (D-12); feature itself is P2-15 |
 | Drag-and-drop topology editor | ❌ | ❌ | ❌ | layout view renders state, is not an editor |
 
 ### Platforms

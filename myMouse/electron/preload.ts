@@ -6,6 +6,7 @@ import {
   validateActionResult,
   validateOfferFileResult,
   validateGetSettingsResult,
+  validateGeneralSettingsResult,
   validateClipboardSettings,
   validateFileTransferSettings,
   validateTransfers,
@@ -64,6 +65,12 @@ contextBridge.exposeInMainWorld('mymouse', {
     invokeSafe('setClipboardSettings', settings, validateClipboardSettings, { ok: false }),
   setFileTransferSettings: (settings: { autoAccept?: boolean; saveDir?: string; maxTransferBytes?: number }) =>
     invokeSafe('setFileTransferSettings', settings, validateFileTransferSettings, { ok: false }),
+  // D-11: bool-only patch for auto_reconnect / launch_at_start / quick_drop_enabled.
+  setGeneralSettings: (settings: {
+    auto_reconnect?: boolean;
+    launch_at_start?: boolean;
+    quick_drop_enabled?: boolean;
+  }) => invokeSafe('setGeneralSettings', settings, validateGeneralSettingsResult, { ok: false }),
 
   listTransfers: () =>
     invokeSafe('listTransfers', undefined, validateTransfers, { ok: false, transfers: [] }),

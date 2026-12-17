@@ -12,6 +12,7 @@ import {
   validateInputState,
   validateClipboardSettings,
   validateFileTransferSettings,
+  validateGeneralSettingsResult,
   parseClipboardSettings,
   scrubNonFinite,
   isPlainObject,
@@ -295,5 +296,42 @@ describe('scrubNonFinite', () => {
     expect(scrubNonFinite({ a: NaN, b: { c: Infinity }, d: [1, NaN, 'x'] })).toEqual({ a: null, b: { c: null }, d: [1, null, 'x'] });
     expect(scrubNonFinite('s')).toBe('s');
     expect(scrubNonFinite(JSON.parse('1e999'))).toBe(null);
+  });
+});
+
+describe('validateGeneralSettingsResult (D-11)', () => {
+  it('returns ok:false for malformed input', () => {
+    expect(validateGeneralSettingsResult(null)).toEqual({ ok: false });
+    expect(validateGeneralSettingsResult({ ok: false })).toEqual({ ok: false });
+    expect(validateGeneralSettingsResult({ ok: false, error: 'disk full' })).toEqual({ ok: false, error: 'disk full' });
+    expect(validateGeneralSettingsResult({ ok: true })).toEqual({ ok: false }); // settings missing
+    expect(validateGeneralSettingsResult({ ok: true, settings: 'x' })).toEqual({ ok: false });
+  });
+
+  it('keeps persisted and launch_at_start_applied as strict booleans, drops unknown fields', () => {
+    const r = validateGeneralSettingsResult({
+      ok: true,
+      settings: { quick_drop_enabled: false, launch_at_start: true },
+      persisted: true,
+      launch_at_start_applied: false,
+      junk: 'drop',
+    });
+    expect(r.ok).toBe(true);
+    expect(r.persisted).toBe(true);
+    expect(r.launch_at_start_applied).toBe(false);
+    expect(r.settings?.quick_drop_enabled).toBe(false);
+    expect(r.settings?.launch_at_start).toBe(true);
+    expect('junk' in r).toBe(false);
+  });
+
+  it('treats non-boolean flags as false, never as success', () => {
+    const r = validateGeneralSettingsResult({
+      ok: true,
+      settings: {},
+      persisted: 'yes',
+      launch_at_start_applied: 1,
+    });
+    expect(r.persisted).toBe(false);
+    expect(r.launch_at_start_applied).toBe(false);
   });
 });

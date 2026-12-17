@@ -33,7 +33,7 @@ use tokio::time::{timeout, Duration};
 use transport::{ClientPinMap, Server};
 use trust::{is_valid_id, Capabilities, TrustStore};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct AppSettings {
     #[serde(default)]
     clipboard: ClipboardSettings,
@@ -49,6 +49,21 @@ struct AppSettings {
 
 fn default_true() -> bool {
     true
+}
+
+// A fresh install (no settings.json) goes through `unwrap_or_default()`, so the
+// derived `Default` would give `false` for the two fields whose serde default is
+// `true` — file-missing and file-present-without-field must agree.
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            clipboard: ClipboardSettings::default(),
+            file_transfer: FileTransferSettings::default(),
+            auto_reconnect: default_true(),
+            launch_at_start: false,
+            quick_drop_enabled: default_true(),
+        }
+    }
 }
 
 struct AppState {
@@ -216,7 +231,14 @@ pub(crate) fn apply_clipboard_settings(
     }
     if let Some(mode) = params.get("mode").and_then(Value::as_str) {
         state.settings.clipboard.mode = match mode {
-            "cursor_scoped" | "cursorScoped" => ClipboardMode::CursorScoped,
+            // D-17: cursor-scoped has no implementation or design yet; never
+            // persist a mode that would silently behave like global.
+            "cursor_scoped" | "cursorScoped" => {
+                eprintln!(
+                    "mymouse: cursor-scoped clipboard mode is not implemented; keeping global"
+                );
+                ClipboardMode::Global
+            }
             _ => ClipboardMode::Global,
         };
     }
@@ -246,6 +268,23 @@ pub(crate) fn apply_file_transfer_settings(
     state.transfers.set_settings(settings);
     // D-14: do not swallow the write failure — the caller reports
     // `persisted` honestly and logs the error.
+    state.save_settings()
+}
+
+/// D-11: the three general settings are persisted through the same RPC path
+/// as the others. Only boolean fields are accepted; unknown or wrongly-typed
+/// fields are ignored (validated upstream by the renderer/preload).
+pub(crate) fn apply_general_settings(state: &mut AppState, params: &Value) -> std::io::Result<()> {
+    if let Some(value) = params.get("auto_reconnect").and_then(Value::as_bool) {
+        state.settings.auto_reconnect = value;
+    }
+    if let Some(value) = params.get("launch_at_start").and_then(Value::as_bool) {
+        state.settings.launch_at_start = value;
+    }
+    if let Some(value) = params.get("quick_drop_enabled").and_then(Value::as_bool) {
+        state.settings.quick_drop_enabled = value;
+    }
+    // D-14: the caller reports `persisted` honestly instead of swallowing.
     state.save_settings()
 }
 
@@ -860,6 +899,17 @@ async fn handle_request(
                 json!({ "ok": true, "settings": st.settings.file_transfer, "persisted": persisted.is_ok() }),
             );
         }
+        "setGeneralSettings" => {
+            let mut st = state.lock().unwrap();
+            let persisted = apply_general_settings(&mut st, &params);
+            if let Err(error) = &persisted {
+                eprintln!("mymouse: general settings applied in memory but NOT saved: {error}");
+            }
+            rpc_ok(
+                id,
+                json!({ "ok": true, "settings": st.settings, "persisted": persisted.is_ok() }),
+            );
+        }
         "listTransfers" => {
             let st = state.lock().unwrap();
             rpc_ok(
@@ -1393,6 +1443,86 @@ mod tests {
     fn missing_stopped_file_defaults_to_input_enabled() {
         let dir = tempfile::tempdir().unwrap();
         assert!(!load_input_stopped(dir.path()));
+    }
+
+    // ===================== D-11 general settings =====================
+
+    #[tokio::test]
+    async fn set_general_settings_applies_persists_and_ignores_bad_types() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().to_path_buf();
+        let state = Arc::new(Mutex::new(AppState::new(config_dir.clone()).unwrap()));
+        let device_id = state.lock().unwrap().device_id.clone();
+        let network = network::start(
+            state.clone(),
+            device_id,
+            String::new(),
+            false,
+            Arc::new(AtomicBool::new(true)),
+        );
+
+        // Defaults: quick_drop on, launch off, auto_reconnect on.
+        {
+            let st = state.lock().unwrap();
+            assert!(st.settings.quick_drop_enabled);
+            assert!(!st.settings.launch_at_start);
+            assert!(st.settings.auto_reconnect);
+        }
+
+        handle_request(
+            &state,
+            &network,
+            1,
+            &json!({
+                "method": "setGeneralSettings",
+                "params": { "quick_drop_enabled": false, "launch_at_start": true, "auto_reconnect": false }
+            }),
+        )
+        .await;
+        {
+            let st = state.lock().unwrap();
+            assert!(
+                !st.settings.quick_drop_enabled,
+                "must apply quick_drop=false"
+            );
+            assert!(
+                st.settings.launch_at_start,
+                "must apply launch_at_start=true"
+            );
+            assert!(
+                !st.settings.auto_reconnect,
+                "must apply auto_reconnect=false"
+            );
+        }
+
+        // Persisted: settings.json on disk carries the new values (D-11 was
+        // exactly "persists but nothing reads them" — now the RPC writes them).
+        let on_disk: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(config_dir.join("settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(on_disk["quick_drop_enabled"], json!(false));
+        assert_eq!(on_disk["launch_at_start"], json!(true));
+        assert_eq!(on_disk["auto_reconnect"], json!(false));
+
+        // Wrong-typed and unknown fields are ignored, never applied.
+        handle_request(
+            &state,
+            &network,
+            2,
+            &json!({
+                "method": "setGeneralSettings",
+                "params": { "launch_at_start": "false", "unknown_field": 5 }
+            }),
+        )
+        .await;
+        {
+            let st = state.lock().unwrap();
+            assert!(
+                st.settings.launch_at_start,
+                "a string must not flip a bool setting"
+            );
+        }
     }
 
     #[tokio::test]

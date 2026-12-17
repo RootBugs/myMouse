@@ -19,6 +19,7 @@ function renderSettings(overrides: Record<string, unknown> = {}) {
       ok: true,
       settings: { auto_accept: false, save_dir: '', max_transfer_bytes: 100 * 1024 * 1024 },
     }),
+    setGeneralSettings: async () => ({ ok: true, settings, persisted: true, launch_at_start_applied: true }),
     connectPeer: async () => ({ ok: true }),
     ...overrides,
   };
@@ -72,5 +73,94 @@ describe('Settings IPC runtime validation', () => {
     fireEvent.click(screen.getByLabelText('Auto-accept files from trusted peers'));
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('D-11/D-17 general settings wiring', () => {
+  function renderWithGeneral(
+    setGeneralSettings: unknown,
+    onChange = vi.fn(),
+    onRefresh = vi.fn(async () => {}),
+  ) {
+    (window as unknown as { mymouse: Record<string, unknown> }).mymouse = {
+      localIdentity: async () => ({ ok: true }),
+      setClipboardSettings: async () => ({ ok: true, settings: settings.clipboard }),
+      setFileTransferSettings: async () => ({ ok: true, settings: settings.file_transfer }),
+      setGeneralSettings,
+      connectPeer: async () => ({ ok: true }),
+    };
+    render(<Settings settings={settings} onChange={onChange} onRefresh={onRefresh} />);
+    return { onChange, onRefresh };
+  }
+
+  it('has no auto-reconnect checkbox — the feature is not implemented', () => {
+    renderSettings();
+    expect(screen.queryByRole('checkbox', { name: /auto reconnect/i })).toBeNull();
+    expect(screen.getByText(/Auto reconnect is not implemented/)).toBeInTheDocument();
+  });
+
+  it('has no cursor-scoped mode select — only the supported mode is shown (D-17)', () => {
+    renderSettings();
+    expect(screen.queryByRole('option', { name: 'Cursor-scoped' })).toBeNull();
+    expect(screen.getByText(/Global last-write-wins \(the only supported mode\)/)).toBeInTheDocument();
+  });
+
+  it('launch at start toggle calls setGeneralSettings and applies the returned settings', async () => {
+    const setGeneralSettings = vi.fn(async () => ({
+      ok: true,
+      settings: { ...settings, launch_at_start: true },
+      persisted: true,
+      launch_at_start_applied: true,
+    }));
+    const { onChange, onRefresh } = renderWithGeneral(setGeneralSettings);
+    fireEvent.click(screen.getByLabelText('Launch at Windows start'));
+    await waitFor(() => expect(setGeneralSettings).toHaveBeenCalledWith({ launch_at_start: true }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...settings, launch_at_start: true }));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+  });
+
+  it('quick drop toggle calls setGeneralSettings with quick_drop_enabled', async () => {
+    const setGeneralSettings = vi.fn(async () => ({
+      ok: true,
+      settings: { ...settings, quick_drop_enabled: false },
+      persisted: true,
+      launch_at_start_applied: true,
+    }));
+    const { onChange } = renderWithGeneral(setGeneralSettings);
+    fireEvent.click(screen.getByLabelText('Quick Drop zone'));
+    await waitFor(() => expect(setGeneralSettings).toHaveBeenCalledWith({ quick_drop_enabled: false }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...settings, quick_drop_enabled: false }));
+  });
+
+  it('warns when the OS rejects the start-up entry', async () => {
+    renderWithGeneral(async () => ({
+      ok: true,
+      settings,
+      persisted: true,
+      launch_at_start_applied: false,
+    }));
+    fireEvent.click(screen.getByLabelText('Launch at Windows start'));
+    expect(await screen.findByText('Windows did not accept the start-up entry.')).toBeInTheDocument();
+  });
+
+  it('warns when settings.json could not be written', async () => {
+    renderWithGeneral(async () => ({
+      ok: true,
+      settings,
+      persisted: false,
+      launch_at_start_applied: true,
+    }));
+    fireEvent.click(screen.getByLabelText('Quick Drop zone'));
+    expect(
+      await screen.findByText('Applied for this session, but could not be saved to disk.'),
+    ).toBeInTheDocument();
+  });
+
+  it('reports failure when setGeneralSettings rejects', async () => {
+    renderWithGeneral(async () => {
+      throw new Error('backend exited');
+    });
+    fireEvent.click(screen.getByLabelText('Quick Drop zone'));
+    expect(await screen.findByText('Could not save general settings.')).toBeInTheDocument();
   });
 });
