@@ -1,5 +1,25 @@
 # Task 2 — host-visibility notification for unknown-cert untrusted peers (DESIGN NOTE, NOT IMPLEMENTED)
 
+> **STATUS 2026-12-17 (moved here from `backend/tests/` per audit D-05): NOT IMPLEMENTED,
+> and the requirement below is unreachable as written — by design.**
+>
+> `transport.rs` rejects any client certificate whose fingerprint is not already in
+> `client_pins` **during the TLS handshake** (`PinnedClientVerifier::verify_client_cert`,
+> `client_auth_mandatory = true`). That pin gate is intentional security: an unknown cert
+> never completes mutual TLS, so the trigger condition below ("an untrusted peer completes
+> pinned mutual-TLS presenting an unknown cert") **cannot occur**. The note's own
+> "Minimal channel design → transport.rs" section would require weakening the pin gate to
+> make it occur — deliberately NOT done.
+>
+> **The reachable variant of this feature that *is* real** (audit D-05, still open): a peer
+> that *is* pinned but gets rejected at `authorize_inbound_hello` (e.g. trust revoked, all
+> capabilities disabled) produces only an `inboundRejected` notification with a reason
+> string — **no fingerprint, no device name** — so the host UI cannot offer a re-pairing
+> flow. That is the implementable gap; if this feature is ever built, build that one.
+>
+> This file lives in `docs/` (not `backend/tests/`) so it is discoverable; it is a dated
+> design record, not a claim of implementation. See `docs/audit/INITIAL_AUDIT.md` D-05.
+
 Scope of THIS job owns only `backend/src/pairing.rs`, `backend/src/main.rs`,
 `backend/src/network.rs`, `backend/tests/**`. The required change below cannot
 be completed without touching `backend/src/transport.rs`, which is **not**

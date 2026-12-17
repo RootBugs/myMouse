@@ -28,7 +28,7 @@
 | D-15 (zero `// SAFETY:` comments, ignored release-path `SendInput` returns) | **Fixed & verified** — all 18 `unsafe` occurrences documented with invariants; the 3 ignored release-path `SendInput` counts now log `sent/expected`; fmt check + backend 150 green (2026-12-15) |
 | D-07 (stale benchmark report) | **Fixed & verified** — `npm run benchmark` re-run at HEAD 2026-12-15 (exit 0): fresh dated numbers, real log paths, honest reconnect disclaimer kept; generator footer link corrected to IMPLEMENTATION_ROADMAP |
 | D-08 (stale checkboxes / version drift across dated plans) | **Fixed under the dated-record policy** — all **10** files under `docs/superpowers/` now carry a superseded-status banner (last 5 in `c7ee32f`, 2026-12-15); inner numbers/boxes deliberately left as written (they are dated records). Verified by a banner-grep across the whole tree (10/10) |
-| D-05, D-11..D-13, D-17..D-18 | **Open** — see §12 for the prioritized plan |
+| D-05, D-11..D-13, D-17..D-18 | **D-05, D-11, D-12, D-13, D-17 resolved** (2026-12-15/17); **D-18 open** — see §12 for the prioritized plan |
 
 ---
 
@@ -179,6 +179,16 @@ device with all capabilities disabled) reaches `authorize_inbound_hello` and is 
 `inboundRejected` — but that notification carries only a reason string, **no fingerprint and no
 device name**, so the host UI cannot offer a re-pairing flow. That is a genuine (medium) feature
 gap, distinct from the impossible requirement above.
+
+**RESOLVED 2026-12-17 (doc fix, as scoped in §12 item 6):** the design note was moved from
+`backend/tests/` to `docs/HOST_VISIBILITY_DESIGN.md` (discoverable, next to the other required
+docs) and now opens with a dated status block stating that the requirement as written is
+**unreachable by design** — the TLS pin gate (`verify_client_cert`) rejects unknown certs
+before any handshake completes, and weakening it to satisfy the requirement would be a security
+regression — plus a restatement of the *reachable* gap (the `inboundRejected` notification
+lacking fingerprint/device name), which remains **open** and is recorded in
+`KNOWN_LIMITATIONS.md`. No code changed; the requirement was corrected in the doc, not
+silently dropped.
 
 ### D-06 — MEDIUM · `cargo fmt` was red on all three crates — **RESOLVED 2026-12-15**
 
@@ -632,8 +642,10 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
 5. **No ADRs** for the significant decisions that were made (trust-on-first-use pinning, v2
    framing, one-peer handoff, `ring` over `aws-lc-rs`). Several exist as prose in audit docs but
    are not discoverable as decision records.
-6. **Design notes parked in `backend/tests/`** (`HOST_VISIBILITY_DESIGN.md`) rather than in
-   `docs/` — easy to miss (D-05).
+6. ~~**Design notes parked in `backend/tests/`** (`HOST_VISIBILITY_DESIGN.md`) rather than in
+   `docs/` — easy to miss (D-05).~~ **Done 2026-12-17** — moved to
+   `docs/HOST_VISIBILITY_DESIGN.md` with a dated status block (requirement unreachable by
+   design; reachable variant documented and still open).
 
 ---
 

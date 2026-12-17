@@ -88,6 +88,11 @@ Entries reference commits by their short hash so every line can be verified with
   bytes only, not on a real clipboard. While verifying, a further gap was
   found and documented: **no clipboard watcher exists**, so local→remote sync
   still only fires from the manual Send button (D-20, open).
+- `HOST_VISIBILITY_DESIGN.md` moved from `backend/tests/` to `docs/` and given
+  a dated status block: its notification requirement is unreachable by design
+  (the TLS pin gate rejects unknown certs pre-handshake) and the note now says
+  so instead of reading like a pending task; the reachable gap
+  (`inboundRejected` without fingerprint/device name) stays open (D-05).
 
 ### Changed
 

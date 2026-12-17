@@ -42,7 +42,7 @@ evidence), `docs/security/THREAT_MODEL.md` (security gaps), `docs/audit/INITIAL_
 | `cursor_scoped` clipboard mode | Not implemented — option removed from UI; backend normalizes to global with a warning (no silent no-op) | D-17 resolved |
 | Settings `auto_reconnect` | No checkbox in UI (reconnect policy is P2-17); field kept in the schema for `settings.json` compatibility | D-11 resolved |
 | Settings `launch_at_start` / `quick_drop_enabled` | Wired: persisted via `setGeneralSettings`, drop zone gated, OS start-up entry applied + read back | D-11 resolved (unit-tested; not verified on real hardware) |
-| `HOST_VISIBILITY` flag | Set but unreachable in logic | D-05 |
+| `HOST_VISIBILITY` flag / design note | Design note moved to `docs/` with a status block: requirement unreachable by design (TLS pin gate) — **doc fixed (D-05)**; reachable gap still open: `inboundRejected` carries no fingerprint/device name, so no re-pairing flow | D-05 resolved / feature gap open |
 | Connection diagnostics / measured reconnect time | Heartbeat exists; reconnect time unmeasured, no backoff | audit §4 |
 | Protocol fuzzing; cross-language (Swift) codec | Not implemented (Rust↔Kotlin golden vectors exist) | audit §5 |
 
