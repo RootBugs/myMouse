@@ -28,7 +28,7 @@
 | D-15 (zero `// SAFETY:` comments, ignored release-path `SendInput` returns) | **Fixed & verified** — all 18 `unsafe` occurrences documented with invariants; the 3 ignored release-path `SendInput` counts now log `sent/expected`; fmt check + backend 150 green (2026-12-15) |
 | D-07 (stale benchmark report) | **Fixed & verified** — `npm run benchmark` re-run at HEAD 2026-12-15 (exit 0): fresh dated numbers, real log paths, honest reconnect disclaimer kept; generator footer link corrected to IMPLEMENTATION_ROADMAP |
 | D-08 (stale checkboxes / version drift across dated plans) | **Fixed under the dated-record policy** — all **10** files under `docs/superpowers/` now carry a superseded-status banner (last 5 in `c7ee32f`, 2026-12-15); inner numbers/boxes deliberately left as written (they are dated records). Verified by a banner-grep across the whole tree (10/10) |
-| D-05, D-11..D-13, D-17..D-18 | **All resolved** 2026-12-15/17 (D-05 `7df12ec`, D-11/D-12/D-17 `7d0e672`, D-13 `3e57f9b`, D-18 same-day) — open findings are D-19 leftovers, D-20 and §12 P2 items |
+| D-05, D-11..D-13, D-17..D-18 | **All resolved** 2026-12-15/17 (D-05 `7df12ec`, D-11/D-12/D-17 `7d0e672`, D-13 `3e57f9b`, D-18 `47b22af`) — open findings are D-19 leftovers, D-20 and §12 P2 items |
 
 ---
 
@@ -763,7 +763,7 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
     **All four done 2026-12-17** (settings wired end to end incl. OS login item; orphan
     `TrayMenu.ts` deleted; cursor-scoped removed from UI + backend normalizes to global with
     a warning; transfer history persisted + `cancelTransfer` RPC/preload/UI with honesty
-    flags) — `7d0e672`, `3e57f9b`, D-18 commit.
+    flags) — `7d0e672`, `3e57f9b`, `47b22af`.
 19. ~~D-13: CF_DIB image read (or document PNG-only image sync in `limitations.md`).~~
     **Done 2026-12-17** — `dib_to_png()` + `CF_DIB` fallback in `os::read()`, `png` crate
     added, 5 synthetic-buffer tests; see D-13 for honest scope. **New: D-20** — a clipboard
