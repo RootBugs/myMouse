@@ -23,6 +23,11 @@ on:
     branches: [bot/integrated, master, main]
   pull_request:
   workflow_dispatch:
+  # Nightly (04:30 UTC, off-peak for hosted macOS capacity). Scheduled
+  # workflows only fire from the default branch, so this activates once this
+  # file lands on `master`; until then the macOS job runs on workflow_dispatch.
+  schedule:
+    - cron: "30 4 * * *"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -195,7 +200,17 @@ jobs:
 
   macos:
     name: macOS Swift build (informational)
-    runs-on: macos-latest
+    # GitHub-hosted macOS capacity crisis (Nov-Dec 2026, actions/runner#4833):
+    # push/PR-triggered macOS jobs sit in the queue, never acquire a runner
+    # (runner_id 0, 0 steps) and are auto-cancelled after ~15 minutes. That
+    # cancellation fails the whole run regardless of continue-on-error, so
+    # this job only runs on demand (workflow_dispatch) or nightly (schedule,
+    # once this file is on the default branch). `macos-15` is an attempted
+    # mitigation — community reports say some labels acquire a runner more
+    # reliably than `macos-latest` during the shortage. Do NOT re-enable
+    # push/PR triggers until macOS jobs acquire a runner reliably.
+    runs-on: macos-15
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     # INFORMATIONAL until observed green on the runner. Once it is stable it
     # must be flipped to a required status check in branch protection
     # ("required once available") and this continue-on-error removed.
