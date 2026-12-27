@@ -46,7 +46,11 @@ public final class PermissionCoordinator: ObservableObject {
     public func request(_ kind: PermissionKind) {
         switch kind {
         case .accessibility:
-            let options = [kAXTrustedCheckOptionPrompt: true] as CFDictionary
+            // kAXTrustedCheckOptionPrompt imports as Unmanaged<CFString>
+            // (the Accessibility header is not nullability-audited), so the
+            // dictionary key must be taken out of the Unmanaged box and
+            // bridged to String before it can key a CFDictionary.
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
             refresh()
         case .inputMonitoring, .screenRecording:

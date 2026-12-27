@@ -171,9 +171,12 @@ jobs:
         run: npm run dist
       - name: Validate artifacts
         run: |
+          # electron-builder's extraResources copies the backend to
+          # dist\win-unpacked\resources\ (see package.json "extraResources"
+          # and installer/verify.ps1) — NOT to the win-unpacked root.
           $required = @(
             'target\release\mymouse-backend.exe',
-            'dist\win-unpacked\mymouse-backend.exe'
+            'dist\win-unpacked\resources\mymouse-backend.exe'
           )
           $missing = $required | Where-Object { -not (Test-Path $_) }
           if ($missing) { throw "missing artifacts: $($missing -join ', ')" }
