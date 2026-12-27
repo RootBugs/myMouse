@@ -48,6 +48,20 @@ Entries reference commits by their short hash so every line can be verified with
 - Emergency-stop load is fail-closed, device revocation persists the stop
   flag, `connectPeer` requires a verified 64-hex fingerprint, and trust-save
   errors are propagated instead of swallowed (`f1776c0`).
+- Input replay protection (P2-16): protocol **v3** — `Message::InputEvent`
+  carries a per-connection `seq` the receiver enforces as an anti-replay
+  window (`network.rs::accept_input_sequence`): fresh sequences and gaps
+  pass, replayed/stale frames are rejected with `inputRejected` before the
+  rate limit and input ownership, key/button UP is always applied but never
+  lowers the high-water mark, and the window dies with its exact connection
+  (a reconnect or restarted peer starts clean). The sender assigns `next_seq`
+  (first event = 1); Kotlin mirrors with a process-monotonic
+  `SessionRegistry.nextInputSeq()` (activity recreation cannot reset it).
+  Explicit version bump — a v2 peer is rejected with `VersionMismatch`.
+  Loopback-tested only (backend 159+4, protocol 12, bridge 34, smoke over
+  pinned TLS, `compileDebugKotlin` exit 0); no two-PC hardware replay run —
+  TLS 1.3 already blocks on-wire MITM replay, this is app-layer
+  defense-in-depth (`4948d54`).
 
 ### Fixed
 
