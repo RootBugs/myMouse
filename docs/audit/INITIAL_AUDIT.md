@@ -508,7 +508,7 @@ gates were stood up for CI. All evidence below is from commands run on this host
 | `RUSTSEC-2026-0649/0650/0659` — serde_json deserialization vulnerabilities | **Fixed** — `serde_json` 1.0.154 → **1.0.157** in all three lockfiles |
 | Yanked `serde`/`serde_core`/`serde_derive` 1.0.229 | **Fixed** — bumped to **1.0.230** in all three lockfiles |
 | Yanked `pin-project-lite` 0.2.18 | **Fixed** — bumped to **0.2.19** (backend lock) |
-| `RUSTSEC-2025-0141` — **bincode is unmaintained** | **Accepted with a documented ignore** in `deny.toml`: bincode 1.3.3 *is* the frozen protocol-v2 wire format (fixint LE, verified by `shared/protocol` tests); replacing it is a protocol change, not a patch. Maintenance status, not a vulnerability (no RUSTSEC *vulnerability* entry). Replacement = product decision, tracked in §12. |
+| `RUSTSEC-2025-0141` — **bincode is unmaintained** | **Accepted with a documented ignore** in `deny.toml`: bincode 1.3.3 *is* the frozen bincode wire format (fixint LE, verified by `shared/protocol` tests; protocol v3 since P2-16); replacing it is a protocol change, not a patch. Maintenance status, not a vulnerability (no RUSTSEC *vulnerability* entry). Replacement = product decision, tracked in §12. |
 | Licenses | **Pass** on all three crates with the ADR-0001 allowlist (the check also caught that all three `Cargo.toml`s lacked a `license` field — added `Apache-2.0`) |
 
 **npm (`npm audit`, 470 dependencies):**
@@ -572,8 +572,10 @@ silently omitted.
 ## 5. Missing entirely (vs. the master prompt)
 
 1. **Screen streaming** on any platform (§7 of the prompt).
-2. **Replay protection / nonces** — explicitly recorded as not implemented; rate limiting is not
-   replay protection (`production-grade-remediation.md:206-207`).
+2. ~~**Replay protection / nonces** — explicitly recorded as not implemented; rate limiting is not
+   replay protection (`production-grade-remediation.md:206-207`).~~ **Done 2026-12-27 (P2-16,
+   protocol v3):** `InputEvent.seq` enforced as a per-connection window in
+   `network.rs::accept_input_sequence` (key/button UP exempt); loopback-tested only.
 3. **Return-to-local** cursor re-entry; **DPI/scale-correct** mapping.
 4. **Topology drag-and-drop editor** (UI renders persisted topology only).
 5. **System tray**, **Quick Drop**, **transfer history**, **connection diagnostics**,
@@ -610,7 +612,8 @@ silently omitted.
 - ~~No threat model document~~ → **added 2026-12-15**: `docs/security/THREAT_MODEL.md`.
 - ~~No dependency vulnerability scan, no license audit~~ → **added 2026-12-15**: `deny.toml` +
   CI gates (cargo-deny ×3, npm production-license gate); results in D-19.
-- No replay protection.
+- ~~No replay protection.~~ → **done 2026-12-27 (P2-16)**: protocol v3 `InputEvent.seq`,
+  per-connection window (`accept_input_sequence`), UP-exempt; loopback-tested, no two-PC run.
 - `trust.save` failures are propagated (fixed), but there is still **no fsync/atomic-rename
   audit** recorded for `trust.json` itself — verify before claiming durability.
 - Trust is granted on explicit user approval *before* the remote acknowledges the pairing code
@@ -756,7 +759,16 @@ triaged; until then CI should run clippy in warn-only mode (exit 0 is already th
 13. Return-to-local re-entry + DPI-corrected mapping.
 14. Topology drag-and-drop editor wired to the real backend topology.
 15. System tray, Quick Drop, transfer history, diagnostics.
-16. Replay protection.
+16. ~~Replay protection.~~ **Done 2026-12-27 (P2-16, protocol v3):** `InputEvent.seq`
+    per-connection anti-replay window in `network.rs::accept_input_sequence` — fresh/gap
+    accepted, replay/stale rejected with `inputRejected` before rate-limit and ownership,
+    key/button UP always applied but never lowers the mark, window cleaned on
+    DisconnectPeer/ConnectionClosed/AttachOutbound. Sender assigns `next_seq` (first = 1);
+    Kotlin mirrors with a process-monotonic `SessionRegistry.nextInputSeq()`. Evidence:
+    backend 159 unit + 4 integration (3 new replay tests), protocol 12 (round-trip +
+    i64-guard), android-bridge 34 (golden bytes `3,0` + length 35), `compileDebugKotlin`
+    exit 0. **Honest scope:** loopback only — TLS 1.3 already blocks on-wire MITM replay;
+    this is app-layer defense-in-depth; no two-PC hardware replay run.
 17. Reconnect policy + measured reconnect time.
 18. ~~D-11/D-12/D-17/D-18: either wire the dead affordances (settings, tray, cursor-scoped mode,
     transfer history/cancel) or remove the UI claims — product decision, no silent no-ops.~~

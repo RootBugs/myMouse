@@ -153,11 +153,20 @@ async fn send_crossing(
         x: crossing.x as i32,
         y: crossing.y as i32,
     });
-    let Some(Message::InputEvent { target, payload }) = rx.recv().await else {
+    let Some(Message::InputEvent {
+        target,
+        payload,
+        seq,
+    }) = rx.recv().await
+    else {
         return Err("input bridge did not emit event".into());
     };
     network
-        .send(Message::InputEvent { target, payload })
+        .send(Message::InputEvent {
+            target,
+            payload,
+            seq,
+        })
         .await
         .map_err(|error| error.to_string())?;
     emit(json!({

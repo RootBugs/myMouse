@@ -50,10 +50,14 @@ npm audit dev-findings trend documented even if not fully cleared.
 
 Order matters: 16 and 18 are security/honesty items and come first.
 
-1. ⬜ **Replay protection** (seq enforcement — threat model §4, currently ❌)
-2. ⬜ **D-11/12/17/18 decision:** wire the dead affordances (reconnect/launch/quick-drop
-   settings, tray, cursor-scoped clipboard, transfer history + outgoing cancel) **or**
-   remove the UI claims — no silent no-ops
+1. ✅ **Replay protection** (P2-16, done): protocol **v3** — `InputEvent.seq`
+   per-connection window in `network.rs::accept_input_sequence`, key/button UP
+   exempt; backend 159 unit + 4 integration, protocol 12, android-bridge 34
+   green (loopback only; no two-PC replay run)
+2. ✅ **D-11/12/17/18 decision** (done: `7d0e672`, `47b22af`): wired the dead
+   affordances (reconnect/launch/quick-drop settings, transfer history +
+   outgoing cancel), dropped the orphan tray file, removed the cursor-scoped
+   no-op — no silent no-ops remain
 3. ⬜ **Return-to-local re-entry + DPI-corrected mapping** (topology correctness)
 4. ⬜ **Topology drag-and-drop editor** wired to the real backend topology
 5. ⬜ **Reconnect policy + measured reconnect time** (backoff, benchmarks)

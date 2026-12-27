@@ -40,6 +40,9 @@ pub enum BridgeMessage {
     InputEvent {
         target: String,
         payload: Vec<u8>,
+        /// P2-16: mirror of `Message::InputEvent.seq` (per-connection
+        /// anti-replay sequence, protocol v3).
+        seq: u64,
     },
     Status {
         connected: bool,
@@ -84,7 +87,15 @@ impl From<Message> for BridgeMessage {
             Message::PairCode { code } => Self::PairCode { code },
             Message::PairApprove => Self::PairApprove,
             Message::PairReject => Self::PairReject,
-            Message::InputEvent { target, payload } => Self::InputEvent { target, payload },
+            Message::InputEvent {
+                target,
+                payload,
+                seq,
+            } => Self::InputEvent {
+                target,
+                payload,
+                seq,
+            },
             Message::Status { connected, devices } => Self::Status { connected, devices },
             Message::Error { message } => Self::Error { message },
             Message::ClipboardUpdate(payload) => Self::ClipboardUpdate(payload),
@@ -127,7 +138,15 @@ impl From<BridgeMessage> for Message {
             BridgeMessage::PairCode { code } => Self::PairCode { code },
             BridgeMessage::PairApprove => Self::PairApprove,
             BridgeMessage::PairReject => Self::PairReject,
-            BridgeMessage::InputEvent { target, payload } => Self::InputEvent { target, payload },
+            BridgeMessage::InputEvent {
+                target,
+                payload,
+                seq,
+            } => Self::InputEvent {
+                target,
+                payload,
+                seq,
+            },
             BridgeMessage::Status { connected, devices } => Self::Status { connected, devices },
             BridgeMessage::Error { message } => Self::Error { message },
             BridgeMessage::ClipboardUpdate(payload) => Self::ClipboardUpdate(payload),
@@ -182,8 +201,9 @@ pub fn protocol_version() -> u16 {
 // Encoding (bincode 1.3 fixint LE, matching mymouse_protocol's `encode` body):
 //   enum variant -> u32 LE; `String` -> u64 LE length + UTF-8; `bool` -> u8;
 //   struct fields in declaration order; unit-variant `MouseButton` -> u32 LE.
-//   `Message::InputEvent { target, payload }` carries this payload verbatim;
-//   `target` MUST equal the receiving backend's local device id.
+//   `Message::InputEvent { target, payload, seq }` carries this payload
+//   verbatim; `target` MUST equal the receiving backend's local device id;
+//   `seq` (protocol v3) is the per-connection anti-replay sequence.
 // `CapturedEvent::Hotkey` (variant 1) is intentionally absent: backend rejects
 // inbound hotkeys, so Android must never emit or accept it.
 // ----------------------------------------------------------------------
@@ -440,14 +460,16 @@ mod tests {
     fn android_input_event_frame_is_byte_exact_and_targeted_at_local_id() {
         use mymouse_protocol::{decode, encode, Message, PROTOCOL_HEADER_LEN};
 
-        // Exactly what Android (Kotlin WireProtocol mirror) emits: u16 LE version 2,
+        // Exactly what Android (Kotlin WireProtocol mirror) emits: u16 LE version 3,
         // u32 LE Message::InputEvent (4), String target (local backend device id),
-        // u64 LE payload length, then the backend-exact CapturedEvent payload.
+        // u64 LE payload length, the backend-exact CapturedEvent payload, then the
+        // u64 LE anti-replay sequence (P2-16).
         let local_id = "local-pc";
         let payload = encode_captured_event(&CapturedEvent::MouseMove { x: 100, y: -50 });
         let message = Message::InputEvent {
             target: local_id.into(),
             payload: payload.clone(),
+            seq: 7,
         };
         let frame = encode(&message);
 
@@ -461,7 +483,18 @@ mod tests {
             ),
             payload.len() as u64
         );
-        assert_eq!(&frame[payload_len_at + 8..], &payload[..]);
+        assert_eq!(
+            &frame[payload_len_at + 8..payload_len_at + 8 + payload.len()],
+            &payload[..]
+        );
+
+        // ...followed by the u64 LE anti-replay sequence.
+        let seq_at = payload_len_at + 8 + payload.len();
+        assert_eq!(
+            u64::from_le_bytes(frame[seq_at..seq_at + 8].try_into().unwrap()),
+            7,
+            "the wire sequence must follow the payload verbatim"
+        );
 
         // ...and `target` is the local device id, which backend `can_inject` requires.
         let mut cursor = std::io::Cursor::new(&frame[PROTOCOL_HEADER_LEN + 4..]);

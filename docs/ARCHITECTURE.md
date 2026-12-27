@@ -16,7 +16,7 @@ myMouse-integrated/            ← git root (branch bot/integrated)
 └── myMouse/                   ← the product
     ├── backend/               ← Rust core (mymouse-backend, its own Cargo.lock)
     ├── shared/
-    │   ├── protocol/          ← wire protocol v2 (mymouse-protocol, own lock)
+    │   ├── protocol/          ← wire protocol v3 (mymouse-protocol, own lock)
     │   └── android-bridge/    ← FFI cdylib for Android (own lock)
     ├── electron/              ← Electron main/preload/IPC validation (TS)
     ├── src/                   ← React control UI (Vite)

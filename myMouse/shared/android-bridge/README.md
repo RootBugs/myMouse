@@ -7,7 +7,7 @@ FFI-shaped primitives shared with the Android app. The crate reuses
 
 | Area | Status | Notes |
 |---|---|---|
-| Protocol encode/decode | Implemented + host-tested | Reuses `mymouse-protocol` v2 (`u16 LE version 2` + bincode 1.3 fixint LE `Message`). |
+| Protocol encode/decode | Implemented + host-tested | Reuses `mymouse-protocol` v3 (`u16 LE version 3` + bincode 1.3 fixint LE `Message`; `InputEvent` carries the P2-16 anti-replay `seq`). |
 | Length-prefixed frames | Implemented + host-tested | `u32 BE payload length` + payload; `MAX_FRAME_LEN = 1 MiB`. `encode_frame`, `decode_frame`, `frame_length`, `is_valid_frame_length`. |
 | Golden wire bytes | Implemented + host-tested | `input_event_frame_matches_kotlin_wire_layout` pins the exact bytes that `WireProtocol.kt` must emit. |
 | Pin helpers | Implemented + host-tested | `normalize_fingerprint` (colon/space/case tolerant -> 64 lowercase hex) and `certificate_fingerprint` (SHA-256 of DER end-entity cert), matching the Windows backend. |

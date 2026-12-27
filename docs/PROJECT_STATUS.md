@@ -17,8 +17,8 @@ any other KVM project.
 | Hardware-verified | **None** — no two-PC, no device, no Mac run has ever happened (see `KNOWN_LIMITATIONS.md` §1) |
 | Platforms | Windows: functional core · Android: builds, bridge tests pass, no device run · macOS: scaffold only, never compiled here |
 | Release engineering | Clean-clone build verified (D-01), NSIS installer builds, CI workflow written (all commands locally verified — the workflow has not yet run on GitHub) |
-| Security posture | Pinned mutual TLS, trust-before-Hello gate, fail-closed emergency stop, supply-chain gates (`deny.toml` + npm audit) green; threat model documented; **no replay protection yet, no code signing yet** |
-| Open defects | Audit `docs/audit/INITIAL_AUDIT.md`: D-05, D-07, D-08, D-11, D-12, D-13, D-17, D-18 open; D-19 partially open (dev-dep bumps) |
+| Security posture | Pinned mutual TLS, trust-before-Hello gate, fail-closed emergency stop, supply-chain gates (`deny.toml` + npm audit) green; threat model documented; input replay protection since P2-16/protocol v3 (2026-12-27, loopback-tested); **no code signing yet** |
+| Open defects | Audit `docs/audit/INITIAL_AUDIT.md`: **D-20 open** (no clipboard watcher); D-19 partially open (dev-dep bumps); D-05/D-07/D-08/D-11/D-12/D-13/D-17/D-18 resolved |
 
 ## What was accomplished in this hardening effort (2026-12-15)
 
@@ -62,7 +62,7 @@ All on branch `bot/integrated`, each verified before commit:
    templates, THIRD-PARTY-NOTICES~~ **Done 2026-12-15** (`eafb66b`) — remaining: the first
    push that actually runs the CI workflow on GitHub.
 5. **Defects:** D-20 only (D-05, D-11, D-12, D-13, D-17, D-18 all done 2026-12-15/17); then
-   P2 product work (return-to-local + DPI, replay protection).
+   P2 product work (return-to-local + DPI; ~~replay protection~~ done P2-16 2026-12-27).
 6. **Field verification:** two physical PCs, Android device, macOS build — the only way any
    row reaches the *Hardware-verified* state.
 

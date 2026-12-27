@@ -553,6 +553,7 @@ mod tests {
         let message = Message::InputEvent {
             target: "pc-b".into(),
             payload: vec![0u8; MAX_FRAME_LEN],
+            seq: 1,
         };
         let result = write_frame(&mut tokio::io::sink(), &message).await;
 

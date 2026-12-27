@@ -49,9 +49,12 @@ list supported versions:
 - Transport: TLS 1.3-only mutual auth with per-device certificate pinning;
   no unpinned fallback. See `docs/audit/INITIAL_AUDIT.md` §6 for verified
   strengths and gaps.
-- Known gaps tracked in `docs/audit/INITIAL_AUDIT.md` include: no replay
-  protection yet, no dependency vulnerability scanning yet (planned in CI),
-  and no physical-adversary / live TLS-downgrade testing has been performed.
+- Known gaps tracked in `docs/audit/INITIAL_AUDIT.md` include: no
+  dependency-vulnerability scanning *in CI yet* (the `deny.toml` + npm audit
+  gates exist and run locally since 2026-12-15; they have never run on
+  GitHub), and no physical-adversary / live TLS-downgrade testing has been
+  performed. Input replay protection landed 2026-12-27 (P2-16, protocol v3,
+  loopback-tested only — see `docs/security/THREAT_MODEL.md` §4/§6).
 - **Nothing in this repository has been hardware- or field-verified**; the
   evidence labels in `docs/audit/INITIAL_AUDIT.md` say exactly what has and
   has not been tested.

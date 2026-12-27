@@ -128,9 +128,9 @@ pub fn is_hex_fingerprint(value: &str) -> bool {
     value.len() == 64 && value.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Build the myMouse v2 `Hello` that MUST be the first frame on a trusted,
+/// Build the myMouse v3 `Hello` that MUST be the first frame on a trusted,
 /// mutually-authenticated connection. `version` is `mymouse-protocol`
-/// `PROTOCOL_VERSION` (2); backend rejects any other inner version. C2:
+/// `PROTOCOL_VERSION` (3); backend rejects any other inner version. C2:
 /// Hello first, on a pinned-TLS socket WITH a pinned client certificate.
 pub fn hello_message(device_id: String, name: String) -> BridgeMessage {
     BridgeMessage::Hello {
@@ -164,13 +164,15 @@ mod tests {
         let frame = encode_frame(BridgeMessage::InputEvent {
             target: "pc".into(),
             payload: vec![0xaa, 0xbb, 0xcc],
+            seq: 1,
         });
         let expected = vec![
-            0, 0, 0, 27, // u32 BE frame length
-            2, 0, // u16 LE protocol version
+            0, 0, 0, 35, // u32 BE frame length
+            3, 0, // u16 LE protocol version (v3: InputEvent carries seq)
             4, 0, 0, 0, // u32 LE Message::InputEvent variant index
             2, 0, 0, 0, 0, 0, 0, 0, b'p', b'c', // String length u64 LE + UTF-8
             3, 0, 0, 0, 0, 0, 0, 0, 0xaa, 0xbb, 0xcc, // Vec length u64 LE + bytes
+            1, 0, 0, 0, 0, 0, 0, 0, // u64 LE anti-replay sequence (P2-16)
         ];
         assert_eq!(frame, expected);
     }
@@ -265,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn hello_message_is_v2_and_first_frame_shape() {
+    fn hello_message_is_v3_and_first_frame_shape() {
         match hello_message("dev-1".into(), "Phone".into()) {
             BridgeMessage::Hello {
                 version,
@@ -273,7 +275,7 @@ mod tests {
                 name,
             } => {
                 assert_eq!(version, crate::protocol::protocol_version());
-                assert_eq!(version, 2, "myMouse protocol version is v2");
+                assert_eq!(version, 3, "myMouse protocol version is v3");
                 assert_eq!(device_id, "dev-1");
                 assert_eq!(name, "Phone");
             }

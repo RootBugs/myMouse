@@ -8,13 +8,17 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
 /**
- * Exact Kotlin mirror of the Rust v2 wire format. Do not "improve" this file
+ * Exact Kotlin mirror of the Rust v3 wire format. Do not "improve" this file
  * without updating `shared/android-bridge/src/transport.rs` golden tests.
  *
  * Source of truth (read, not changed): `shared/protocol/src/lib.rs`:
- *   encode() = u16 LE PROTOCOL_VERSION (2) || bincode::serialize(Message)
+ *   encode() = u16 LE PROTOCOL_VERSION (3) || bincode::serialize(Message)
  *   decode() rejects a bad version header, a body > 16 MiB, and a Hello whose
- *            inner `version` field is not 2.
+ *            inner `version` field is not 3.
+ * v3 (P2-16): `InputEvent` gained a trailing `seq: u64` — the per-connection
+ *   anti-replay sequence. The receiver rejects a sequence it has already seen
+ *   on this connection (key/button UP is exempt), so the Android sender MUST
+ *   increment `seq` for every input event it emits.
  * bincode 1.3's `serialize()` uses fixint encoding, little endian:
  *   enum variant index -> u32 LE
  *   String / Vec / slice length -> u64 LE, then raw items
@@ -26,7 +30,7 @@ import java.nio.charset.StandardCharsets
  * followed by exactly that payload (MAX_FRAME_LEN = 1 MiB).
  */
 object WireProtocol {
-    const val PROTOCOL_VERSION: Int = 2
+    const val PROTOCOL_VERSION: Int = 3
     const val MAX_FRAME_LEN: Int = 1024 * 1024
     private const val MAX_BODY_LEN: Int = 16 * 1024 * 1024
     private const val PROTOCOL_HEADER_LEN: Int = 2
@@ -67,6 +71,7 @@ object WireProtocol {
                 out.u32(V_INPUT_EVENT)
                 out.string(message.target)
                 out.bytes(message.payload)
+                out.u64(message.seq)
             }
             is WireMessage.Status -> {
                 out.u32(V_STATUS)
@@ -144,7 +149,7 @@ object WireProtocol {
             V_PAIR_CODE -> WireMessage.PairCode(input.string())
             V_PAIR_APPROVE -> WireMessage.PairApprove
             V_PAIR_REJECT -> WireMessage.PairReject
-            V_INPUT_EVENT -> WireMessage.InputEvent(input.string(), input.bytes())
+            V_INPUT_EVENT -> WireMessage.InputEvent(input.string(), input.bytes(), input.u64())
             V_STATUS -> {
                 val connected = input.u8() != 0
                 val count = input.u64()
@@ -322,13 +327,20 @@ data class FileChunk(
     val last: Boolean,
 )
 
-/** Full v2 message set, mirroring `mymouse_protocol::Message`. */
+/** Full v3 message set, mirroring `mymouse_protocol::Message`. */
 sealed class WireMessage {
     data class Hello(val version: Int, val deviceId: String, val name: String) : WireMessage()
     data class PairCode(val code: String) : WireMessage()
     object PairApprove : WireMessage()
     object PairReject : WireMessage()
-    data class InputEvent(val target: String, val payload: ByteArray) : WireMessage()
+
+    /**
+     * `seq` is the per-connection anti-replay sequence (protocol v3). The
+     * receiving backend rejects `seq <=` the highest it has already accepted
+     * on this connection, so the sender must emit a strictly increasing
+     * value; a constant `seq` would get every event after the first rejected.
+     */
+    data class InputEvent(val target: String, val payload: ByteArray, val seq: Long) : WireMessage()
     data class Status(val connected: Boolean, val devices: List<String>) : WireMessage()
     data class Error(val message: String) : WireMessage()
     data class ClipboardUpdate(val payload: ClipboardPayload) : WireMessage()

@@ -101,7 +101,7 @@ class PinnedTlsBridge(private val context: Context? = null) : MyMouseBridge {
 
     override fun protocolVersion(): Int = WireProtocol.PROTOCOL_VERSION
     override fun implementationName(): String =
-        "Kotlin javax.net.ssl + mutual TLS + pinned SHA-256 (v2 Hello-first framing)"
+        "Kotlin javax.net.ssl + mutual TLS + pinned SHA-256 (v3 Hello-first framing)"
 
     /**
      * SHA-256 over the DER certificate of THIS device's persisted client
@@ -205,7 +205,7 @@ class PinnedTlsBridge(private val context: Context? = null) : MyMouseBridge {
                 }
                 val session = PinnedTlsSession(socket, request.peerId, pin)
                 session.start()
-                // C2: trusted myMouse v2 Hello is the FIRST frame on the
+                // C2: trusted myMouse v3 Hello is the FIRST frame on the
                 // pinned mutual-TLS socket. Nothing else may precede it.
                 session.send(
                     WireMessage.Hello(
@@ -248,10 +248,10 @@ class PinnedTlsBridge(private val context: Context? = null) : MyMouseBridge {
         if (code.length != 6 || !code.all { it in '0'..'9' }) {
             throw BridgeException("A 6-digit pairing code from host pairingUri is required")
         }
-        // [connect] performs mutual TLS + pinned server + trusted v2 Hello FIRST.
+        // [connect] performs mutual TLS + pinned server + trusted v3 Hello FIRST.
         val session = connect(request)
         try {
-            // C2: PairCode presented exactly once, on a trusted v2 Hello session
+            // C2: PairCode presented exactly once, on a trusted v3 Hello session
             // bound to this device id + persisted client-cert fingerprint.
             session.send(WireMessage.PairCode(code))
             val answer = session.awaitMessage(
@@ -353,7 +353,7 @@ class PinnedTlsBridge(private val context: Context? = null) : MyMouseBridge {
         const val PAIRING_CONTRACT: String =
             "mymouse pairing: host pairingUri(peerId, clientCertSha256) -> mymouse://pair?code&id; " +
                 "host approvePairing(code, peerId, clientCertSha256, verified=true); " +
-                "v2 Hello first on pinned mutual TLS; one-time PairCode; PairApprove; no self-grant; " +
+                "v3 Hello first on pinned mutual TLS; one-time PairCode; PairApprove; no self-grant; " +
                 "local trusted-device entry persisted only after PairApprove"
     }
 
@@ -393,7 +393,7 @@ private class PinnedTlsSession(
 ) : BridgeSession {
 
     // Verified host peer id. Seeded with the requested host id; refined to the
-    // host's own `Hello.deviceId` once its trusted v2 Hello arrives. Used as the
+    // host's own `Hello.deviceId` once its trusted v3 Hello arrives. Used as the
     // trusted-store key, matching `InputRouter`/`SessionRegistry`.
     @Volatile
     override var peerId: String = peerId
@@ -429,7 +429,7 @@ private class PinnedTlsSession(
                 while (!closed) {
                     val message = WireProtocol.readFrame(input)
                     if (message is WireMessage.Hello) {
-                        // Capture verified host identity from its trusted v2 Hello.
+                        // Capture verified host identity from its trusted v3 Hello.
                         if (message.deviceId.isNotBlank()) peerId = message.deviceId
                         if (message.name.isNotBlank()) peerName = message.name
                     }

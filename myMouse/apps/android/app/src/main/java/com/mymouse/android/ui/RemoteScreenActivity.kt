@@ -89,8 +89,17 @@ class RemoteScreenActivity : AppCompatActivity() {
                 return
             }
             // C3: target must equal the peer's local device id; payload is
-            // backend-exact bincode CapturedEvent.
-            session.send(WireMessage.InputEvent(target = session.peerId, payload = payload))
+            // backend-exact bincode CapturedEvent. seq (v3/P2-16) must be
+            // strictly increasing per connection or the backend rejects the
+            // frame as a replay; SessionRegistry keeps it monotonic across
+            // activity recreation.
+            session.send(
+                WireMessage.InputEvent(
+                    target = session.peerId,
+                    payload = payload,
+                    seq = SessionRegistry.nextInputSeq(),
+                )
+            )
         } catch (e: Exception) {
             binding.remotePlaceholder.text =
                 "Input send failed (${e.javaClass.simpleName}: ${e.message}); connection may be closed."

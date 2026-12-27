@@ -14,7 +14,7 @@ claim: no Android device/emulator test has been performed.
 |---|---|---|
 | Bridge API (`MyMouseBridge`, `BridgeSession`) | Implemented, source-only | Pairing helpers, `connect`, `connectAndPair`, message send/receive, close. |
 | Bridge selection | Implemented, source-only | `BridgeProvider`: real generated native binding if present → Kotlin `PinnedTlsBridge` → explicitly-labelled `StubMyMouseBridge` (network throws). |
-| v2 wire codec | Implemented, source-only | `WireProtocol.kt` mirrors bincode 1.3 fixint LE + 2-byte LE version; frame header is `u32 BE`. Byte layout is pinned by the Rust golden test in `shared/android-bridge/src/transport.rs`. |
+| v3 wire codec | Implemented, source-only | `WireProtocol.kt` mirrors bincode 1.3 fixint LE + 2-byte LE version (v3, `InputEvent.seq` since P2-16); frame header is `u32 BE`. Byte layout is pinned by the Rust golden test in `shared/android-bridge/src/transport.rs`. |
 | Pinned TLS | Implemented, source-only | **Mutual** TLS. Server pinned by SHA-256 of the DER end-entity cert against 64 lowercase hex chars; hostname/CA chain cannot substitute; post-handshake pin re-check. Client side presents a **persisted per-device keypair** (Android Keystore alias `mymouse_device_identity`, generated once) via `X509KeyManager`; `SSLContext.init` is never called with `null` key managers. The backend production listener requires `client_auth_mandatory` + pinned client cert. **C1.** |
 | Device client-cert fingerprint | Implemented, source-only | `PinnedTlsBridge.deviceClientCertFingerprint()`: SHA-256 over DER of this device's persisted client cert (lowercase hex; backend `certificate_fingerprint` parity), cached + persisted (SharedPreferences `mymouse_device_client_cert_sha256` when a `Context` is provided). Registered with the host through pairing. **C1.** |
 | Pairing UI | Implemented, source-only | QR/manual code + host id + address/port + host-fingerprint; pairing code comes from host `pairingUri`. **C2 no self-grant:** trust is granted on the host by `approvePairing`; `PairApprove` on the pinned mutual-TLS socket is required; **A1 post-approval persistence:** only after `PairApprove`, a local `TrustedDevice` is persisted via `TrustedDeviceStore.upsert` (deviceId = verified host peer id from host `Hello`/session, name = host device name if available, fingerprint = SHA-256 of the pinned server certificate verified on this connection, capabilities = current local defaults); nothing is persisted before `PairApprove`, and `PairReject`/errors/timeouts persist nothing; revoke removes the entry + live auth. |
@@ -34,8 +34,8 @@ claim: no Android device/emulator test has been performed.
 - `generatePairingCode()`, `buildPairingUri(code, peerId)`, `parsePairingUri(uri)`,
   `verifyCode(expected, entered)` — pure helpers matching `pairing.rs`.
 - `normalizeFingerprint(value)` — accepts colons/spaces/uppercase, returns 64 lowercase hex chars.
-- `suspend connect(request)` — mutual TLS + pin check + **v2 `Hello` FIRST** (version 2, device id/name); for already-trusted peers. **C2.**
-- `suspend connectAndPair(request)` — mutual TLS + pinned server + **trusted v2 `Hello` first**, then `PairCode` once, requires `PairApprove`; no self-grant; caller persists a local trusted-device entry ONLY after `PairApprove`. **C2.**
+- `suspend connect(request)` — mutual TLS + pin check + **v3 `Hello` FIRST** (version 3, device id/name); for already-trusted peers. **C2.**
+- `suspend connectAndPair(request)` — mutual TLS + pinned server + **trusted v3 `Hello` first**, then `PairCode` once, requires `PairApprove`; no self-grant; caller persists a local trusted-device entry ONLY after `PairApprove`. **C2.**
 - `BridgeSession.peerId` / `peerName` — verified host peer id + host device name from the host `Hello` (peer id falls back to requested host id); `BridgeSession.fingerprint` — SHA-256 of the pinned server certificate verified on this connection.
 - `PinnedTlsBridge.deviceClientCertFingerprint()` — SHA-256 DER fingerprint of this device's persisted client keypair; register it through host `pairingUri` + `approvePairing`. **C1.**
 - `verifyCode(expected, entered)` — 6-digit check + constant-time comparison (`WireProtocol.constantTimeEquals`).
@@ -62,7 +62,7 @@ Read from source, not guessed:
   client-cert SHA-256 DER fingerprint is registered through host pairing
   (`pairingUri(peerId, fingerprint)` + `approvePairing(..., verified=true)`),
   which inserts it into `client_pins`. Never `SSLContext.init(null, ...)`.
-- **v2 Hello first (C2):** `Hello { version = 2, device_id, name }` is the first
+- **v3 Hello first (C2):** `Hello { version = 3, device_id, name }` is the first
   frame on every pinned mutual-TLS connection; backend gates `PairCode` on the
   trusted-Hello connection. `PairCode` is sent once; `PairApprove` required.
   `PairingSession`/`PairSession` (shared + backend) are peer+fingerprint bound,
@@ -91,8 +91,9 @@ when `Message::InputEvent.target == local_device_id` (`can_inject`) and
 - `MouseWheel` (variant 4): `delta`, `x`, `y` i32 LE
 
 Strings are `u64 LE` length + UTF-8; structs have no padding; `Message::InputEvent`
-still uses `target: String` + `u64 LE` payload length inside the v2
-`u16 LE version 2` + u32-LE-variant `Message`, `u32 BE` frame. Android
+uses `target: String` + `u64 LE` payload length + payload + `u64 LE seq`
+(per-connection anti-replay sequence, P2-16) inside the v3
+`u16 LE version 3` + u32-LE-variant `Message`, `u32 BE` frame. Android
 `InputEventCodec` emits/consumes exactly these bytes; Android `Kind.SWIPE/HOME/
 BACK/RECENTS` are local injection kinds and are not sent to a backend.
 Golden vectors pin the bytes in `shared/android-bridge/src/protocol.rs` and

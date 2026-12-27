@@ -2,7 +2,11 @@ use bincode::Options;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-pub const PROTOCOL_VERSION: u16 = 2;
+/// v3 (P2-16): `InputEvent` gained a per-connection `seq` for replay
+/// protection. The frame header and `Hello.version` both carry this value, so
+/// a v2 peer is rejected with an explicit `VersionMismatch` instead of being
+/// mis-decoded.
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const PROTOCOL_HEADER_LEN: usize = 2;
 /// Encoded-frame cap shared with the transport. The transport length prefix is
 /// separate from these bytes, so both layers use the same encoded payload cap.
@@ -110,6 +114,11 @@ pub enum Message {
     InputEvent {
         target: String,
         payload: Vec<u8>,
+        /// P2-16: monotonic per-connection sequence assigned by the sending
+        /// backend. The receiver rejects any sequence it has already seen on
+        /// this exact connection (a replayed frame), except key/button UP,
+        /// which is always applied so a release can never be lost.
+        seq: u64,
     },
     Status {
         connected: bool,
@@ -148,6 +157,7 @@ fn has_unsigned_value_above_i64_max(message: &Message) -> bool {
     const LIMIT: u64 = i64::MAX as u64;
     match message {
         Message::ClipboardUpdate(payload) => payload.timestamp_ms > LIMIT || payload.seq > LIMIT,
+        Message::InputEvent { seq, .. } => *seq > LIMIT,
         Message::FileTransferOffer(offer) => offer.size > LIMIT,
         Message::FileTransferChunk(chunk) => chunk.offset > LIMIT,
         _ => false,
@@ -293,6 +303,30 @@ mod tests {
             last: true,
         });
         assert_eq!(decode(&encode(&chunk)), Err(ProtocolError::InvalidPayload));
+
+        // P2-16: Kotlin mirrors `seq` as a signed `Long`, so an out-of-range
+        // sequence must be rejected at decode time like every other u64.
+        let input_seq = Message::InputEvent {
+            target: "pc-b".into(),
+            payload: vec![1, 2, 3],
+            seq: above,
+        };
+        assert_eq!(
+            decode(&encode(&input_seq)),
+            Err(ProtocolError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn input_event_round_trip_carries_sequence() {
+        // P2-16: the anti-replay sequence must survive encode/decode intact —
+        // a silently dropped or zeroed seq would disable replay protection.
+        let message = Message::InputEvent {
+            target: "pc-b".into(),
+            payload: vec![0xde, 0xad, 0xbe, 0xef],
+            seq: 42,
+        };
+        assert_eq!(decode(&encode(&message)), Ok(message));
     }
 
     #[test]

@@ -8,6 +8,19 @@ object SessionRegistry {
     var current: BridgeSession? = null
         private set
 
+    /**
+     * P2-16 (protocol v3): strictly increasing sequence for every InputEvent
+     * sent from this process. Lives here, not in an Activity, because the
+     * session (and the receiver's per-connection high-water mark) survives
+     * activity recreation — a counter reset to 1 would be rejected as a
+     * replay. Process restart is safe: the TCP connection also dies, the
+     * receiver drops its window, and a fresh connection accepts any start.
+     */
+    private val inputSeq = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** Next anti-replay sequence for an outbound input frame (first is 1). */
+    fun nextInputSeq(): Long = inputSeq.incrementAndGet()
+
     fun install(session: BridgeSession) {
         current?.close()
         current = session

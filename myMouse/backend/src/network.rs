@@ -527,6 +527,13 @@ struct PeerRuntime {
     active_peer_id: Arc<Mutex<Option<String>>>,
     last_input_window: Instant,
     input_events_in_window: usize,
+    /// P2-16: highest input sequence accepted per exact connection, keyed by
+    /// `(connection key, generation)`. A non-UP event whose sequence is at or
+    /// below the mark on a live connection is a replayed frame and must be
+    /// rejected. Keyed per connection (not per device) so a reconnect or a
+    /// restarted peer starts from a clean window instead of being locked out
+    /// by a stale high-water mark.
+    last_input_seq: HashMap<(PeerKey, u64), u64>,
     /// Most recent live frame from each peer, keyed by device ID. Liveness must
     /// be judged against the peer that injected input, not any connected peer.
     last_peer_frames: HashMap<String, Instant>,
@@ -577,6 +584,7 @@ impl PeerRuntime {
                 active_peer_id,
                 last_input_window: Instant::now(),
                 input_events_in_window: 0,
+                last_input_seq: HashMap::new(),
                 last_peer_frames: HashMap::new(),
                 input_source: None,
                 watchdog_notified_for: None,
@@ -749,6 +757,8 @@ impl PeerRuntime {
             } => {
                 for key in peer_keys_for_device(&self.connections, &peer_device_id) {
                     if let Some(connection) = self.connections.remove(&key) {
+                        // P2-16: the sequence window dies with its connection.
+                        self.last_input_seq.remove(&(key, connection.generation));
                         for task in connection.tasks {
                             task.abort();
                         }
@@ -768,6 +778,9 @@ impl PeerRuntime {
                 // tasks so a replaced peer cannot keep injecting input or
                 // re-route `Send` when it eventually disconnects.
                 if let Some(old) = self.connections.remove(&PeerKey::Outbound) {
+                    // P2-16: the replaced connection's window dies with it.
+                    self.last_input_seq
+                        .remove(&(PeerKey::Outbound, old.generation));
                     for task in old.tasks {
                         task.abort();
                     }
@@ -940,6 +953,9 @@ impl PeerRuntime {
                 generation,
                 peer_device_id,
             } => {
+                // P2-16: this exact connection's sequence window dies with it,
+                // including a stale close for a connection a newer one replaced.
+                self.last_input_seq.remove(&(key, generation));
                 // A stale reader must never remove the replacement connection.
                 let stale_outbound = matches!(key, PeerKey::Outbound)
                     && generation != self.active_outbound_generation;
@@ -1438,7 +1454,11 @@ impl PeerRuntime {
                 }
                 self.send_to(frame.key, verdict);
             }
-            Message::InputEvent { target, payload } => {
+            Message::InputEvent {
+                target,
+                payload,
+                seq,
+            } => {
                 let payload_bytes = payload.len();
                 let Some(event) = decode_captured_event(&payload) else {
                     emit(json!({
@@ -1448,6 +1468,24 @@ impl PeerRuntime {
                     }));
                     return;
                 };
+                // P2-16: reject a replayed frame before it can consume rate
+                // limit quota or touch input ownership. A key/button UP is
+                // never rejected (a lost release would leave a key stuck), but
+                // it still cannot move the high-water mark backwards.
+                if !self.accept_input_sequence(
+                    frame.key,
+                    frame.generation,
+                    seq,
+                    event.is_key_or_button_up(),
+                ) {
+                    emit(json!({
+                        "notification": "inputRejected",
+                        "deviceId": frame.peer_device_id,
+                        "reason": "replayed input sequence",
+                        "seq": seq,
+                    }));
+                    return;
+                }
                 let gate_open = self.input_gate.load(Ordering::SeqCst);
                 if !can_inject(
                     capabilities.as_ref(),
@@ -1526,6 +1564,36 @@ impl PeerRuntime {
                     "debug": format!("{other:?}"),
                 }));
             }
+        }
+    }
+
+    /// P2-16: per-connection anti-replay gate for inbound input. Returns
+    /// `true` when `seq` is fresh for this exact connection (or the event is
+    /// a key/button UP, which must never be dropped), `false` when the
+    /// connection has already seen this or a higher sequence — a replayed
+    /// frame. The high-water mark never moves backwards, so an old frame
+    /// arriving after a newer one stays rejected.
+    fn accept_input_sequence(
+        &mut self,
+        key: PeerKey,
+        generation: u64,
+        seq: u64,
+        is_key_or_button_up: bool,
+    ) -> bool {
+        let identity = (key, generation);
+        match self.last_input_seq.get(&identity) {
+            None => {
+                self.last_input_seq.insert(identity, seq);
+                true
+            }
+            Some(&last) if seq > last => {
+                self.last_input_seq.insert(identity, seq);
+                true
+            }
+            // Replayed or reordered-down: reject, but an UP still applies
+            // (stuck-key safety wins over replay rejection) without lowering
+            // the mark.
+            Some(_) => is_key_or_button_up,
         }
     }
 }
@@ -1638,6 +1706,7 @@ fn emit_transfer_failure(transfer_id: &str, message: &str) {
 mod tests {
     use super::*;
     use crate::trust::Capabilities;
+    use mymouse_protocol::PROTOCOL_VERSION;
     use std::sync::atomic::AtomicUsize;
 
     fn caps() -> Capabilities {
@@ -1794,7 +1863,7 @@ mod tests {
         let (ack_tx, ack_rx) = oneshot::channel();
         runtime.handle_command(RuntimeCommand::SendToConnection {
             message: Message::Hello {
-                version: 2,
+                version: PROTOCOL_VERSION,
                 device_id: "pc-a".into(),
                 name: "A".into(),
             },
@@ -1851,6 +1920,7 @@ mod tests {
             active_peer_id: active_peer_id.clone(),
             last_input_window: Instant::now(),
             input_events_in_window: 0,
+            last_input_seq: HashMap::new(),
             last_peer_frames: HashMap::new(),
             input_source: None,
             watchdog_notified_for: None,
@@ -2637,6 +2707,7 @@ mod tests {
             message: Message::InputEvent {
                 target: "pc-b".into(),
                 payload: Vec::new(),
+                seq: 1,
             },
             target: Some("revoked-peer".into()),
             ack: ack_tx,
@@ -2672,6 +2743,7 @@ mod tests {
             message: Message::InputEvent {
                 target: "pc-b".into(),
                 payload: Vec::new(),
+                seq: 1,
             },
             target: Some("pc-b".into()),
             ack: ack_tx,
@@ -2823,6 +2895,7 @@ mod tests {
         let input = Message::InputEvent {
             target: "local-pc".into(),
             payload: Vec::new(),
+            seq: 1,
         };
         let clipboard = Message::ClipboardUpdate(mymouse_protocol::ClipboardPayload {
             device_id: "pc-b".into(),
@@ -2850,7 +2923,7 @@ mod tests {
         assert!(message_allowed_by_capabilities(
             None,
             &Message::Hello {
-                version: 2,
+                version: PROTOCOL_VERSION,
                 device_id: "pc-b".into(),
                 name: "Peer".into(),
             }
@@ -3135,6 +3208,110 @@ mod tests {
             record.state,
             crate::file_transfer::TransferState::Cancelled,
             "in-flight transfers must be terminalized on shutdown"
+        );
+    }
+
+    // ===================== P2-16: input replay protection =====================
+
+    #[test]
+    fn replay_guard_rejects_replays_and_stale_frames_but_never_blocks_key_up() {
+        // The per-connection window: fresh sequences advance it, a replay or
+        // an older frame is rejected, a gap (from receiver-side rate limiting)
+        // is not a replay, a key/button UP always applies, and a new
+        // connection (reconnect / restarted peer) starts a clean window so a
+        // restarted sender can never be locked out by a stale high-water mark.
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(Mutex::new(
+            crate::AppState::new(dir.path().to_path_buf()).unwrap(),
+        ));
+        let (mut runtime, ..) = test_runtime(state);
+        let key = PeerKey::Accepted(1);
+
+        assert!(runtime.accept_input_sequence(key, 1, 1, false));
+        assert!(runtime.accept_input_sequence(key, 1, 2, false));
+        // Exact replay and older sequence on the same connection: rejected.
+        assert!(!runtime.accept_input_sequence(key, 1, 2, false));
+        assert!(!runtime.accept_input_sequence(key, 1, 1, false));
+        // A gap is a legitimate consequence of receiver-side drops: accepted.
+        assert!(runtime.accept_input_sequence(key, 1, 5, false));
+        assert!(
+            !runtime.accept_input_sequence(key, 1, 4, false),
+            "the high-water mark must never move backwards"
+        );
+        // Key/button UP is exempt from replay rejection (stuck-key safety)
+        // but still cannot lower the mark.
+        assert!(runtime.accept_input_sequence(key, 1, 4, true));
+        assert!(!runtime.accept_input_sequence(key, 1, 4, false));
+        // A different connection identity starts an independent window.
+        assert!(runtime.accept_input_sequence(key, 2, 1, false));
+        assert!(runtime.accept_input_sequence(PeerKey::Outbound, 1, 1, false));
+        assert!(!runtime.accept_input_sequence(key, 2, 1, false));
+    }
+
+    #[tokio::test]
+    async fn replayed_input_frame_is_rejected_before_rate_limit_and_ownership() {
+        // End-to-end wiring: a replayed InputEvent must not consume rate
+        // limit quota or re-apply input, while the first frame and a
+        // legitimate gap are applied.
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::AppState::new(dir.path().to_path_buf()).unwrap();
+        app.trust.grant("pc-b", caps());
+        let state = Arc::new(Mutex::new(app));
+        let (mut runtime, ..) = test_runtime(state);
+        let (tx, _rx) = mpsc::channel(OUTGOING_QUEUE_CAPACITY);
+        runtime.connections.insert(
+            PeerKey::Accepted(1),
+            Connection {
+                tx,
+                tasks: Vec::new(),
+                generation: 1,
+                peer_device_id: "pc-b".into(),
+            },
+        );
+
+        let payload = bincode::serialize(&CapturedEvent::Key {
+            key: "A".into(),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            down: true,
+        })
+        .unwrap();
+        let frame = |seq: u64| InboundFrame {
+            key: PeerKey::Accepted(1),
+            generation: 1,
+            peer_device_id: "pc-b".into(),
+            peer_fingerprint: None,
+            message: Message::InputEvent {
+                target: "pc-a".into(),
+                payload: payload.clone(),
+                seq,
+            },
+        };
+
+        runtime.dispatch(frame(1));
+        assert_eq!(
+            runtime.input_events_in_window, 1,
+            "the first frame of the connection is applied"
+        );
+        assert_eq!(runtime.input_source.as_deref(), Some("pc-b"));
+
+        runtime.dispatch(frame(1));
+        assert_eq!(
+            runtime.input_events_in_window, 1,
+            "a replayed frame must not consume rate-limit quota"
+        );
+
+        runtime.dispatch(frame(3));
+        assert_eq!(
+            runtime.input_events_in_window, 2,
+            "a gap from receiver-side drops is not a replay"
+        );
+
+        runtime.dispatch(frame(1));
+        assert_eq!(
+            runtime.input_events_in_window, 2,
+            "an older frame stays rejected after a newer one arrived"
         );
     }
 }

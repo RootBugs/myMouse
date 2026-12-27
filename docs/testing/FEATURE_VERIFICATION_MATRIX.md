@@ -23,8 +23,8 @@ than its evidence:
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend | `cargo test --manifest-path myMouse/backend/Cargo.toml --locked` | **150 pass** (146 unit + 4 integration) |
-| Protocol | `cargo test --manifest-path myMouse/shared/protocol/Cargo.toml --locked` | **11 pass** |
+| Backend | `cargo test --manifest-path myMouse/backend/Cargo.toml --locked` | **163 pass** (159 unit + 4 integration) |
+| Protocol | `cargo test --manifest-path myMouse/shared/protocol/Cargo.toml --locked` | **12 pass** |
 | Android bridge (Rust) | `cargo test --manifest-path myMouse/shared/android-bridge/Cargo.toml --locked` | **34 pass** |
 | Desktop (TS/React) | `npm ci && npm run test:ci` | **112 pass** (11 files) |
 | Desktop build | `npm run build` (`tsc --noEmit` + vite + electron tsconfig) | **exit 0** |
@@ -46,6 +46,7 @@ than its evidence:
 | Input injection (mouse/keyboard, `SendInput`) | ✅ | ⚠️ unit-level | ❌ | 150-test suite; **hardware `SendInput` release untested** (README limitation) |
 | Emergency stop (F2) + fail-closed persistence | ✅ | ✅ | ❌ | `persist_input_stopped` tests; D-14 made failures visible (`persisted` flag) |
 | Peer-liveness watchdog (1 Hz heartbeat, 3 s → release + `inputLost`) | ✅ | ✅ unit-tested | ❌ | implemented + unit-tested; **real silent-peer interruption not field-tested** |
+| Input anti-replay (P2-16, protocol v3 `seq`) | ✅ | ✅ unit-tested (loopback) | ❌ | per-connection window `network.rs::accept_input_sequence` (replay/stale → `inputRejected`, key/button UP exempt, window dies with connection); 3 backend tests + protocol round-trip/i64-guard + Kotlin `SessionRegistry.nextInputSeq()`; `compileDebugKotlin` exit 0; **no two-PC hardware replay run** — TLS 1.3 already blocks on-wire MITM replay, this is app-layer defense-in-depth |
 | Clipboard sync (text, size bounds, loop prevention) | ✅ | ✅ loopback | ❌ | `clipboard_file_two_instance.rs`; `applied` now reports the real OS write (D-14); **push is manual-button only — no watcher (D-20)** |
 | Clipboard image sync | ✅ read path (text/PNG/CF_DIB → PNG) | ⚠️ synthetic DIB bytes only | ❌ | D-13: `dib_to_png` + 5 unit tests (24-bit bottom-up, 32-bit top-down, V4 alpha, 5:5:5/5:6:5, named rejections); **no real-clipboard test, no watcher (D-20)** |
 | Local→remote clipboard watcher | ❌ | ❌ | ❌ | D-20: `clipboardRead` RPC has zero callers; no `AddClipboardFormatListener`/poll anywhere — only the manual "Send clipboard" button (text) |

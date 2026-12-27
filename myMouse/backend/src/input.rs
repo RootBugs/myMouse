@@ -405,12 +405,14 @@ pub fn normalize_coordinate(value: i64, origin: i32, span: i32) -> i32 {
 /// Per-source monotonically increasing ordering guarantee (requirement: reject
 /// duplicates / detect reorder where practical).
 ///
-/// myMouse's `Message::InputEvent` carries no wire sequence field (the wire
-/// format is fixed and shared; key-up safety + ordered reliable transport are
-/// the practical equivalent). The backend assigns a monotonic sequence to
-/// every event it forwards from a source, never emits a duplicate, never drops
-/// a key/button UP, and this tracker lets any ordered consumer reject exact
-/// duplicates and detect reordering when a sequence number is available.
+/// Since protocol **v3** (P2-16) `Message::InputEvent` carries the sequence on
+/// the wire (`seq`), and the receiving backend enforces it per connection in
+/// `network.rs` (replayed/stale sequences are rejected; key/button UP is always
+/// applied). This tracker is the shared, transport-independent implementation of
+/// that rule: the backend assigns a monotonic sequence to every event it
+/// forwards from a source, never emits a duplicate, never drops a key/button
+/// UP, and any ordered consumer can use `observe` to reject exact duplicates
+/// and detect reordering.
 ///
 /// `observe` returns `Some(true)` for a fresh in-order event, `Some(false)`
 /// for a duplicate (`seq <= last`), or `None` for a reordered/gap event. A
@@ -747,8 +749,16 @@ impl InputBridge {
             return Err(InputSendError::NoPeer);
         };
         let payload = Self::serialize_event(event)?;
+        // P2-16: every forwarded event carries the per-source monotonic
+        // sequence (first event is 1). The receiver rejects any sequence it
+        // has already seen on this connection, so a replayed frame cannot be
+        // injected twice; key/button UP is exempt from that rejection.
         outgoing
-            .send(Message::InputEvent { target, payload })
+            .send(Message::InputEvent {
+                target,
+                payload,
+                seq: self.next_seq.wrapping_add(1),
+            })
             .map_err(|_| InputSendError::ChannelClosed)?;
         Ok(true)
     }
@@ -1507,8 +1517,13 @@ mod tests {
 
     fn assert_input_event(message: Message, expected_target: &str) -> CapturedEvent {
         match message {
-            Message::InputEvent { target, payload } => {
+            Message::InputEvent {
+                target,
+                payload,
+                seq,
+            } => {
                 assert_eq!(target, expected_target);
+                assert!(seq >= 1, "the wire sequence must start at 1, got {seq}");
                 bincode::deserialize::<CapturedEvent>(&payload).unwrap()
             }
             other => panic!("unexpected message: {other:?}"),
@@ -1584,8 +1599,13 @@ mod tests {
         bridge.handle(event.clone());
         let message = rx.try_recv().unwrap();
         match message {
-            Message::InputEvent { target, payload } => {
+            Message::InputEvent {
+                target,
+                payload,
+                seq,
+            } => {
                 assert_eq!(target, "pc-b");
+                assert_eq!(seq, 1, "the first forwarded event carries sequence 1");
                 assert_eq!(
                     bincode::deserialize::<CapturedEvent>(&payload).unwrap(),
                     event
@@ -1593,6 +1613,28 @@ mod tests {
             }
             other => panic!("unexpected message: {other:?}"),
         }
+    }
+
+    #[test]
+    fn forwarded_events_carry_a_strictly_increasing_wire_sequence() {
+        // P2-16: the receiver rejects `seq <= last` per connection, so the
+        // sender must never repeat or skip backwards. Gaps are allowed (the
+        // receiver rate-limits without rewriting the sequence).
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut bridge = InputBridge::with_sender("pc-b", tx);
+        bridge.forwarding = true;
+        for _ in 0..3 {
+            bridge.handle(CapturedEvent::MouseMove { x: 1, y: 2 });
+        }
+        let mut sequences = Vec::new();
+        while let Ok(message) = rx.try_recv() {
+            match message {
+                Message::InputEvent { seq, .. } => sequences.push(seq),
+                other => panic!("unexpected message: {other:?}"),
+            }
+        }
+        assert_eq!(sequences, vec![1, 2, 3], "one sequence per forwarded event");
+        assert_eq!(bridge.current_sequence(), 3);
     }
 
     #[test]

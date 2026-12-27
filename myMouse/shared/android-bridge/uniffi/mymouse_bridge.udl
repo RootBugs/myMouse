@@ -67,7 +67,7 @@ interface BridgeMessage {
     PairCode(string code);
     PairApprove();
     PairReject();
-    InputEvent(string target, sequence<u8> payload);
+    InputEvent(string target, sequence<u8> payload, u64 seq);
     Status(boolean connected, sequence<string> devices);
     Error(string message);
 };

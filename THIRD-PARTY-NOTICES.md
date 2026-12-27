@@ -49,7 +49,7 @@ Notes:
   `mymouse-android-bridge` — are Apache-2.0 (the `license` field was added in
   commit `1cf07ca`; they appear under Apache-2.0 in the command output).
 - `bincode@1.3.3` (MIT) is flagged unmaintained (RUSTSEC-2025-0141). It is the
-  frozen protocol-v2 wire format, so its use is a documented ignore in
+  frozen bincode wire format (protocol v3 since P2-16), so its use is a documented ignore in
   [`deny.toml`](deny.toml) (see `docs/KNOWN_LIMITATIONS.md` §4).
 - The full per-crate lists are 80–100+ lines per manifest; regenerate them
   with the three commands above rather than trusting a copy-paste here.

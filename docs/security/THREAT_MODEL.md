@@ -71,9 +71,9 @@ Status key: **✅ mitigation exists in code (read, not field-tested)** · **⚠�
 |---|---|---|---|
 | Passive sniffing of input/clipboard/files | T1 | TLS 1.3-only transport; no plaintext listener | ✅ `transport.rs` |
 | MITM / server impersonation | T2 | Mutual auth (`client_auth_mandatory = true`) + **per-device SHA-256 cert pinning, no unpinned fallback** (`transport.rs:106-131`) | ✅ |
-| Untrusted host injecting input | T3 | Inbound gate: v2 `Hello` must name a **trusted** device *and* match the pin **before** any stream reaches the dispatcher (`main.rs:911-957`); trust-before-hello is accepted design (audit M1) | ✅ |
-| Replay of captured frames | T2 | **None — no replay protection** (monotonic `seq` is carried but not enforced as a replay window) | ❌ §12 P2 "Replay protection" |
-| Downgrade to older protocol/transport | T2 | Single fixed v2 protocol; TLS 1.3-only (no version negotiation downward) | ✅ (a *live* downgrade attack has never been run — audit §6) |
+| Untrusted host injecting input | T3 | Inbound gate: v3 `Hello` must name a **trusted** device *and* match the pin **before** any stream reaches the dispatcher (`main.rs:911-957`); trust-before-hello is accepted design (audit M1) | ✅ |
+| Replay of captured frames | T2 | **Per-connection anti-replay window** (P2-16, protocol v3): `InputEvent.seq` must be strictly increasing per exact connection (`network.rs::accept_input_sequence`); replayed/stale frames rejected with `inputRejected` before rate-limit/ownership; key/button UP exempt so a release is never lost; window dies with its connection (reconnect starts clean). TLS 1.3 already blocks on-wire MITM replay — this is app-layer defense-in-depth against a trusted-peer/dumb-replay/transport-redelivery | ✅ loopback-tested (3 unit tests); **no two-PC hardware replay run** |
+| Downgrade to older protocol/transport | T2 | Single fixed v3 protocol (frame header + `Hello.version` gate, v2 rejected with `VersionMismatch`); TLS 1.3-only (no version negotiation downward) | ✅ (a *live* downgrade attack has never been run — audit §6) |
 | mDNS spoof steering us to an attacker | T2 | Discovery only proposes candidates; the **pinned TLS handshake** must still succeed for the real peer, and pairing binds id+fingerprint | ✅ (cross-machine mDNS never tested — single host) |
 | Pairing-code guessing / on-path capture | T2/T3 | Code compared in **constant time** (`pairing.rs`, mirrors `transport::constant_time_eq`); URI carries code+id, fingerprint must be supplied out-of-band | ✅ |
 | Resource exhaustion via huge frames | T2/T3 | Frame/string length limits (`decode_rejects_*` protocol tests: huge length, declared>body, trailing bytes) | ✅ 11 protocol tests |
@@ -131,7 +131,7 @@ Status key: **✅ mitigation exists in code (read, not field-tested)** · **⚠�
 
 | Item | Where tracked |
 |---|---|
-| Replay protection (seq enforcement) | `INITIAL_AUDIT.md` §12 P2 |
+| ~~Replay protection (seq enforcement)~~ **DONE** — P2-16: `InputEvent.seq` per-connection window in `network.rs::accept_input_sequence`, UP-exempt; tests `replay_guard_rejects_replays_and_stale_frames_but_never_blocks_key_up`, `replayed_input_frame_is_rejected_before_rate_limit_and_ownership`, `forwarded_events_carry_a_strictly_increasing_wire_sequence`, `input_event_round_trip_carries_sequence` (protocol v3) | closed here; ledger in `CHANGELOG.md` |
 | `trust.json` fsync/atomic-rename durability audit | `INITIAL_AUDIT.md` §6 |
 | Dev-dependency major upgrades (22 npm findings) | `INITIAL_AUDIT.md` D-19 / §12 8b |
 | `// SAFETY:` comments on every `unsafe` block | `INITIAL_AUDIT.md` D-15 / §12 11 |

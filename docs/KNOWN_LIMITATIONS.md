@@ -31,7 +31,7 @@ evidence), `docs/security/THREAT_MODEL.md` (security gaps), `docs/audit/INITIAL_
 | Gap | Status | Tracked |
 |---|---|---|
 | Screen streaming (any platform) | Not implemented | audit §5 |
-| Replay protection (seq is carried, not enforced) | Not implemented | audit §12 P2, threat model §4 |
+| ~~Replay protection (seq is carried, not enforced)~~ **Resolved (P2-16)**: protocol v3 `InputEvent.seq`, per-connection window, key/button UP exempt; loopback-tested only, no two-PC run | Resolved | audit §12 P2, threat model §4/§6 |
 | Return-to-local cursor re-entry | Not implemented | audit §12 P2 |
 | DPI/scale-corrected mapping (proportional only today) | Partial | audit §4 |
 | Topology drag-and-drop editor (view is read-only) | Not implemented | audit §4 |
@@ -60,8 +60,8 @@ evidence), `docs/security/THREAT_MODEL.md` (security gaps), `docs/audit/INITIAL_
 
 ## 4. Supply-chain / dependency limitations
 
-- **bincode is unmaintained** (RUSTSEC-2025-0141) — it *is* the frozen protocol-v2 wire
-  format; replacing it is a protocol change, not a patch. Documented ignore in `deny.toml`.
+- **bincode is unmaintained** (RUSTSEC-2025-0141) — it *is* the frozen bincode wire
+  format (protocol v3 since P2-16); replacing it is a protocol change, not a patch. Documented ignore in `deny.toml`.
 - **8 moderate npm dev-dependency advisories remain, all rooted in a single `glob@7`
   advisory** (GHSA-c6wh-w8c3-cv3g), reached only through `temp@0.9.4 → rimraf@2.6.3`
   inside `electron-winstaller` — the Squirrel.Windows packaging path, which myMouse never
